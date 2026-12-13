@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
-import './background-tuning.css';
 
 const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const API_ORIGIN = /^https?:\/\//i.test(API) ? API.replace(/\/api$/, '') : '';
@@ -9,10 +8,11 @@ const fmt = (n) => `RWF ${Number(n || 0).toLocaleString()}`;
 const WHATSAPP_PHONE = '250791744472';
 
 function routeFromLocation() {
-  const productMatch = window.location.pathname.match(/^\/(product|showroom)\/([^/]+)\/?$/);
-  if (productMatch) return { kind: productMatch[1], productId: decodeURIComponent(productMatch[2]) };
+  const productMatch = window.location.pathname.match(/^\/product\/([^/]+)\/?$/);
+  if (productMatch) return { kind: 'product', productId: decodeURIComponent(productMatch[1]) };
+  if (window.location.pathname === '/checkout') return { kind: 'checkout' };
   const section = window.location.hash.slice(1);
-  return { kind: 'section', section: ['store', 'showroom', 'league', 'community'].includes(section) ? section : 'store' };
+  return { kind: 'section', section: ['store', 'league'].includes(section) ? section : 'store' };
 }
 
 function openWhatsAppOrder(items) {
@@ -20,8 +20,8 @@ function openWhatsAppOrder(items) {
   window.open(href, '_blank', 'noopener,noreferrer');
 }
 
-function whatsappOrderHref(items) {
-  const lines = items.map(item => `- ${item.name} x ${item.qty} (${fmt(item.price)} each)`);
+function whatsappOrderHref(items, productUrl = '') {
+  const lines = items.map(item => `- ${item.name}${item.size ? ` | Size: ${item.size}` : ''} | Quantity: ${item.qty} | ${fmt(item.price)} each${productUrl ? ` | ${productUrl}` : ''}`);
   const total = items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 1), 0);
   const message = [
     'Hi SLI-BENSHII, I would like to place this order:',
@@ -88,10 +88,10 @@ function Intro({ onDone }) {
 }
 
 /* â”€â”€â”€ PRODUCT CARD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-function ProductCard({ product, onAdd, onBuy }) {
+function ProductCard({ product, onAdd, onOpen }) {
   const cover = product.photos?.[0] || product.photoUrl;
   return (
-    <article className="product-card">
+    <article className="product-card product-card-clickable" role="link" tabIndex={0} onClick={() => onOpen(product)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(product); } }}>
       <div className="product-image">
         {cover
           ? <img src={`${API_ORIGIN}${cover}`} alt={product.name} />
@@ -101,114 +101,56 @@ function ProductCard({ product, onAdd, onBuy }) {
         <h3>{product.name}</h3>
         <strong>{fmt(product.price)}</strong>
         <div className="product-actions">
-          <button onClick={() => onAdd(product)}>ADD TO CART</button>
-          <button className="solid" onClick={() => onBuy(product)}>BUY NOW</button>
+          <button className="solid" onClick={event => { event.stopPropagation(); onAdd(product); }}>ADD TO CART</button>
         </div>
       </div>
     </article>
   );
 }
 
-function ProductDetails({ product, onAdd, onShowroom, onBack }) {
-  const photos = (Array.isArray(product.photos) && product.photos.length
-    ? product.photos
-    : [product.photoUrl].filter(Boolean)).slice(0, 4);
+function ProductDetails({ product, onAdd, onBuy, onBack }) {
+  const photos = (Array.isArray(product.photos) && product.photos.length ? product.photos : [product.photoUrl].filter(Boolean)).slice(0, 4);
+  const sizes = Array.isArray(product.sizes) ? product.sizes : [];
   const [activePhoto, setActivePhoto] = useState(0);
-
-  useEffect(() => {
-    setActivePhoto(0);
-  }, [product.id]);
-
+  const [size, setSize] = useState('');
+  const [quantity, setQuantity] = useState(1);
+  useEffect(() => { setActivePhoto(0); setSize(''); setQuantity(1); }, [product.id]);
+  const needsSize = sizes.length > 0;
+  const valid = !needsSize || sizes.includes(size);
+  const orderItem = { ...product, size: size || '', qty: quantity };
+  const whatsappHref = whatsappOrderHref([orderItem], `${window.location.origin}/product/${encodeURIComponent(product.id)}`);
   return (
     <main className="product-page">
-      <button type="button" className="product-page-back" onClick={onBack}>← BACK TO STORE</button>
+      <button type="button" className="product-page-back" onClick={onBack}>BACK TO STORE</button>
       <div className="product-glass-shell product-details-shell">
-      <section className="product-details" aria-label={`${product.name} details`}>
-        <div className="product-details-gallery product-glass-card">
-          <div className="product-details-main-image">
-            {photos.length
-              ? <img src={`${API_ORIGIN}${photos[activePhoto]}`} alt={`${product.name} view ${activePhoto + 1}`} />
-              : <span>NO PRODUCT PHOTOS</span>}
+        <section className="product-details" aria-label={`${product.name} details`}>
+          <div className="product-details-gallery product-glass-card">
+            <div className="product-details-main-image">{photos.length ? <img src={`${API_ORIGIN}${photos[activePhoto]}`} alt={`${product.name} view ${activePhoto + 1}`} /> : <span>NO PRODUCT PHOTOS</span>}</div>
+            {photos.length > 1 && <div className="product-details-thumbnails" aria-label="Product photos">{photos.map((photo, index) => <button type="button" key={photo} className={index === activePhoto ? 'active' : ''} onClick={() => setActivePhoto(index)} aria-label={`Show product photo ${index + 1}`}><img src={`${API_ORIGIN}${photo}`} alt="" /></button>)}</div>}
           </div>
-          {photos.length > 1 && (
-            <div className="product-details-thumbnails" aria-label="Product photos">
-              {photos.map((photo, index) => (
-                <button type="button" key={photo} className={index === activePhoto ? 'active' : ''} onClick={() => setActivePhoto(index)} aria-label={`Show product photo ${index + 1}`}>
-                  <img src={`${API_ORIGIN}${photo}`} alt="" />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="product-details-info product-glass-card">
-          <h2>{product.name}</h2>
-          <strong className="product-details-price">{fmt(product.price)}</strong>
-          <button type="button" className="product-details-order" onClick={() => onShowroom(product)}>GO TO SHOWROOM</button>
-          <button type="button" className="product-details-add" onClick={() => onAdd(product)}>ADD TO CART</button>
-        </div>
-      </section>
+          <div className="product-details-info product-glass-card">
+            <h1>{product.name}</h1><strong className="product-details-price">{fmt(product.price)}</strong>
+            {product.fullDescription && <p className="product-full-description">{product.fullDescription}</p>}
+            {needsSize && <fieldset className="product-size-field"><legend>SIZE</legend><div className="product-size-options">{sizes.map(option => <button type="button" key={option} aria-pressed={size === option} className={size === option ? 'selected' : ''} onClick={() => setSize(option)}>{option}</button>)}</div>{!size && <span className="select-size-hint">Select size to continue</span>}</fieldset>}
+            <label className="product-quantity">QUANTITY <input type="number" min="1" max="99" value={quantity} onChange={event => setQuantity(Math.max(1, Math.min(99, Number(event.target.value) || 1)))} /></label>
+            <button type="button" className="product-details-order" disabled={!valid} onClick={() => onBuy(product, size, quantity)}>BUY NOW</button>
+            <a className={`product-details-order whatsapp-order${!valid ? ' disabled' : ''}`} aria-disabled={!valid} href={valid ? whatsappHref : undefined} target="_blank" rel="noopener noreferrer" onClick={event => { if (!valid) event.preventDefault(); }}>ORDER ON WHATSAPP</a>
+            <button type="button" className="product-details-add" disabled={!valid} onClick={() => onAdd(product, size, quantity)}>ADD TO CART</button>
+          </div>
+        </section>
       </div>
     </main>
   );
 }
 
-function ProductShowroomPage({ product, onBack }) {
-  const photos = (Array.isArray(product.photos) && product.photos.length
-    ? product.photos
-    : [product.photoUrl].filter(Boolean)).slice(0, 4);
-  const [activePhoto, setActivePhoto] = useState(0);
-  const [zoomOpen, setZoomOpen] = useState(false);
-  const [zoom, setZoom] = useState(1);
-
-  useEffect(() => {
-    setActivePhoto(0);
-    setZoom(1);
-  }, [product.id]);
-
-  useEffect(() => {
-    if (photos.length < 2) return undefined;
-    const timer = window.setInterval(() => setActivePhoto(current => (current + 1) % photos.length), 10000);
-    return () => window.clearInterval(timer);
-  }, [product.id, photos.length]);
-
-  const imageUrl = photos[activePhoto] ? `${API_ORIGIN}${photos[activePhoto]}` : '';
-  return (
-    <main className="showroom-product-page">
-      <button type="button" className="product-page-back" onClick={onBack}>← BACK TO DETAILS</button>
-      <div className="product-glass-shell showroom-product-shell">
-      <div className="showroom-product-layout">
-        <section className="showroom-product-gallery product-glass-card" aria-label={`${product.name} photo gallery`}>
-          <button type="button" className="showroom-product-image" onClick={() => imageUrl && setZoomOpen(true)} aria-label="Zoom product photo">
-            {photos.length ? photos.map((photo, index) => <img key={`${photo}-${index}`} className={index === activePhoto ? 'active' : ''} src={`${API_ORIGIN}${photo}`} alt={`${product.name}, photo ${index + 1}`} aria-hidden={index !== activePhoto} />) : <span>NO PRODUCT PHOTOS</span>}
-          </button>
-          {photos.length > 1 && <div className="showroom-product-thumbnails" aria-label="Choose product photo">
-            {photos.map((photo, index) => <button type="button" key={`${photo}-${index}`} className={index === activePhoto ? 'active' : ''} onClick={() => setActivePhoto(index)} aria-label={`Show photo ${index + 1}`}>
-              <img src={`${API_ORIGIN}${photo}`} alt={`${product.name}, thumbnail ${index + 1}`} />
-            </button>)}
-          </div>}
-        </section>
-        <section className="showroom-product-info product-glass-card">
-          <h1>{product.name}</h1>
-          <strong className="product-details-price">{fmt(product.price)}</strong>
-          <a className="product-details-order showroom-order-link" href={whatsappOrderHref([{ ...product, qty: 1 }])} target="_blank" rel="noopener noreferrer">ORDER ON WHATSAPP</a>
-        </section>
-      </div>
-      </div>
-      {zoomOpen && <div className="product-zoom-layer" role="dialog" aria-modal="true" aria-label={`${product.name} enlarged photo`} onClick={() => { setZoomOpen(false); setZoom(1); }}>
-        <button type="button" className="product-zoom-close" aria-label="Close zoom" onClick={() => { setZoomOpen(false); setZoom(1); }}>×</button>
-        <div className="product-zoom-controls" onClick={event => event.stopPropagation()}>
-          <button type="button" aria-label="Zoom out" onClick={() => setZoom(value => Math.max(1, value - 0.25))}>−</button>
-          <span>{Math.round(zoom * 100)}%</span>
-          <button type="button" aria-label="Zoom in" onClick={() => setZoom(value => Math.min(3, value + 0.25))}>+</button>
-        </div>
-        <img src={imageUrl} alt={`${product.name}, enlarged photo ${activePhoto + 1}`} style={{ transform: `scale(${zoom})` }} onClick={event => event.stopPropagation()} />
-      </div>}
-    </main>
-  );
+function CheckoutPage({ items, total, onBack, onComplete }) {
+  const [email, setEmail] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  async function submit(event) { event.preventDefault(); setBusy(true); setError(''); try { const response = await fetch(`${API}/checkout/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, items: items.map(({ id, qty, size }) => ({ id, qty, size })) }) }); const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Checkout could not be completed.'); onComplete(data); } catch (err) { setError(err.message); } finally { setBusy(false); } }
+  return <main className="checkout-page"><button type="button" className="product-page-back" onClick={onBack}>BACK</button><section className="checkout-card product-glass-card"><h1>CHECKOUT</h1><div className="checkout-summary">{items.map((item, index) => <p key={`${item.id}-${item.size || ''}-${index}`}><span>{item.name}{item.size ? ` / ${item.size}` : ''} x {item.qty}</span><b>{fmt(item.price * item.qty)}</b></p>)}<strong><span>TOTAL</span><b>{fmt(total)}</b></strong></div><form onSubmit={submit}><label htmlFor="checkout-email">EMAIL FOR ORDER CONFIRMATION</label><input id="checkout-email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /><button className="product-details-order" disabled={busy || !items.length}>{busy ? 'PLACING ORDER...' : 'PLACE ORDER'}</button>{error && <p role="alert">{error}</p>}</form></section></main>;
 }
 
 /* â”€â”€â”€ CART DRAWER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-function Cart({ items, total, onClose, onCheckout }) {
+function Cart({ items, total, onClose, onCheckout, onSetSize }) {
   return (
     <>
       <div className="shade" onClick={onClose} />
@@ -219,14 +161,14 @@ function Cart({ items, total, onClose, onCheckout }) {
         </div>
         {items.length
           ? items.map(it => (
-            <div className="cart-row" key={it.id}>
-              <span>{it.name}<small>{fmt(it.price)} x {it.qty}</small></span>
+            <div className="cart-row" key={`${it.id}-${it.size || ''}`}>
+              <span>{it.name}{it.sizes?.length ? <select aria-label={`Choose size for ${it.name}`} value={it.size || ''} onChange={event => onSetSize(it.id, it.size || '', event.target.value)}><option value=''>SELECT SIZE</option>{it.sizes.map(size => <option key={size} value={size}>{size}</option>)}</select> : null}{it.size && <small>SIZE: {it.size}</small>}<small>{fmt(it.price)} x {it.qty}</small></span>
             </div>
           ))
           : <p className="empty">Your cart is empty.</p>}
         <div className="drawer-foot">
           <div><span>SUBTOTAL</span><b>{fmt(total)}</b></div>
-          <button className="solid" onClick={onCheckout} disabled={!items.length}>ORDER ON WHATSAPP</button>
+          <button className="solid" onClick={onCheckout} disabled={!items.length || items.some(item => item.sizes?.length && !item.size)}>CONTINUE TO CHECKOUT</button>
         </div>
       </aside>
     </>
@@ -339,90 +281,16 @@ function LeaguePage({ onAdd, onBuy, offline }) {
 }
 
 /* â”€â”€â”€ COMMUNITY PAGE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-function CommunityPage() {
-  return (
-    <main>
-      <section className="community">
-        <div className="eyebrow red">OPEN CHANNEL // COMMUNITY</div>
-        <h2>STAY TUNED IN.</h2>
-        <p>Signal drops, early access, and the Last League radio feed.</p>
-        <div className="community-layout">
-          <div className="community-links">
-            {[
-              { icon: 'WA', label: 'WHATSAPP', sub: 'Join the channel', href: 'https://whatsapp.com/channel/0029Vb8ISZRIyPtMl50rfi1i' },
-              { icon: 'IG', label: 'INSTAGRAM', sub: '@sli_benshii', href: 'https://www.instagram.com/sli_benshii' },
-              { icon: 'X', label: 'X / TWITTER', sub: '@slibenshiibtr', href: 'https://x.com/slibenshiibtr' },
-              { icon: '@', label: 'EMAIL', sub: 'slibenshii.btr@gmail.com', href: 'mailto:slibenshii.btr@gmail.com' },
-            ].map(l => (
-              <a key={l.label} className="community-link" href={l.href} target="_blank" rel="noreferrer">
-                <div className="community-icon">{l.icon}</div>
-                <div><strong>{l.label}</strong><small>{l.sub}</small></div>
-                <b>&gt;</b>
-              </a>
-            ))}
-          </div>
-        </div>
-      </section>
-    </main>
-  );
-}
-
 /* â”€â”€â”€ APP â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 /* â”€â”€â”€ SOCIALS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-function ShowroomPage({ products, onViewProduct }) {
-  return (
-    <main className="showroom-page">
-      <section className="showroom-intro">
-        <span className="eyebrow red">SLI-BENSHII // COLLECTION ARCHIVE</span>
-        <h1>THE SHOWROOM</h1>
-        <p>Explore each piece from every angle. Open a look to see its full details and photos before ordering.</p>
-        <span className="showroom-count">{products.length} {products.length === 1 ? 'LOOK' : 'LOOKS'} AVAILABLE</span>
-      </section>
-      {products.length ? (
-        <section className="showroom-grid" aria-label="Showroom collection">
-          {products.map((product, index) => {
-            const photos = (Array.isArray(product.photos) && product.photos.length
-              ? product.photos
-              : [product.photoUrl].filter(Boolean)).slice(0, 4);
-            return (
-              <article className="showroom-card" key={product.id}>
-                <button className="showroom-photo-grid" type="button" onClick={() => onViewProduct(product)} aria-label={`View ${product.name} details and photos`}>
-                  {photos.length ? photos.map((photo, photoIndex) => (
-                    <img key={`${photo}-${photoIndex}`} src={`${API_ORIGIN}${photo}`} alt={`${product.name}, view ${photoIndex + 1}`} loading="lazy" />
-                  )) : <span className="showroom-no-photo">PHOTO COMING SOON</span>}
-                </button>
-                <div className="showroom-card-info">
-                  <h2>{product.name}</h2>
-                  <div className="showroom-card-foot">
-                    <strong>{fmt(product.price)}</strong>
-                    <button type="button" onClick={() => onViewProduct(product)}>VIEW DETAILS <span aria-hidden="true">↗</span></button>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-      ) : (
-        <div className="empty-state showroom-empty">
-          <strong>THE SHOWROOM IS WAITING</strong>
-          <span>Published store pieces will appear here with their photos and details.</span>
-        </div>
-      )}
-    </main>
-  );
-}
-
 const MENU_PAGES = [
   { id: 'store', label: 'SLI-STORE' },
-  { id: 'showroom', label: 'SHOWROOM' },
   { id: 'league', label: 'LAST LEAGUE FINAL' },
 ];
 
 const FOOTER_PAGES = [
   { id: 'store', label: 'SLI-STORE' },
-  { id: 'showroom', label: 'SHOWROOM' },
   { id: 'league', label: 'LAST LEAGUE FINAL' },
-  { id: 'community', label: 'COMMUNITY' },
 ];
 
 const SOCIALS = [
@@ -600,14 +468,32 @@ export default function App() {
   const total = cart.reduce((s, i) => s + Number(i.price) * i.qty, 0);
   const cartCount = cart.reduce((s, i) => s + i.qty, 0);
 
-  function addToCart(p, quantity = 1) {
-    setCart(c => c.find(x => x.id === p.id) ? c.map(x => x.id === p.id ? { ...x, qty: x.qty + quantity } : x) : [...c, { ...p, qty: quantity }]);
+  function addToCart(p, size = '', quantity = 1) {
+    setCart(c => c.find(x => x.id === p.id && x.size === size) ? c.map(x => x.id === p.id && x.size === size ? { ...x, qty: x.qty + quantity } : x) : [...c, { ...p, size, qty: quantity }]);
     setCartOpen(true);
   }
 
+  function setCartSize(id, previousSize, nextSize) {
+    setCart(current => {
+      const next = current.map(item => item.id === id && (item.size || '') === previousSize ? { ...item, size: nextSize } : item);
+      const merged = [];
+      next.forEach(item => { const found = merged.find(entry => entry.id === item.id && (entry.size || '') === (item.size || '')); if (found) found.qty += item.qty; else merged.push(item); });
+      return merged;
+    });
+  }
+
   function orderCart() {
-    openWhatsAppOrder(cart);
     setCartOpen(false);
+    setRoute({ kind: 'checkout' });
+    window.history.pushState({}, '', '/checkout');
+    window.scrollTo({ top: 0 });
+  }
+
+  function beginCheckout(product, size, quantity) {
+    setCart([{ ...product, size, qty: quantity }]);
+    setRoute({ kind: 'checkout' });
+    window.history.pushState({}, '', '/checkout');
+    window.scrollTo({ top: 0 });
   }
 
   function navigate(t) {
@@ -624,34 +510,10 @@ export default function App() {
     window.scrollTo({ top: 0 });
   }
 
-  function openShowroom(product) {
-    setRoute({ kind: 'showroom', productId: String(product.id) });
-    window.history.pushState({}, '', `/showroom/${encodeURIComponent(product.id)}`);
-    window.scrollTo({ top: 0 });
-  }
-
-  function backToProduct(product) {
-    setRoute({ kind: 'product', productId: String(product.id) });
-    window.history.pushState({}, '', `/product/${encodeURIComponent(product.id)}`);
-    window.scrollTo({ top: 0 });
-  }
 
   return (
     <div className={`app ${dark ? 'dark' : 'light'}`}>
-      {!settings.siteOffline && (
-        <video
-          className={`site-background-video is-visible${scrolled ? ' is-blurred' : ''}`}
-          key={dark ? 'dark-background' : 'light-background'}
-          src={dark ? '/sli-navy-wide.mp4' : '/sli-white-wide.mp4'}
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="metadata"
-          aria-hidden="true"
-          tabIndex={-1}
-        />
-      )}
+      {!settings.siteOffline && <div className="rotating-sli-scene" aria-hidden="true"><div className="rotating-sli-prism"><div className="rotating-sli-face prism-front"><span>SLI-BENSHII</span></div><div className="rotating-sli-face prism-side"><span>SLI-BENSHII</span></div><div className="rotating-sli-face prism-back"><span>SLI-BENSHII</span></div></div></div>}
       {intro && <Intro onDone={() => setIntro(false)} />}
 
       {/* NAV */}
@@ -710,7 +572,7 @@ export default function App() {
                   <span>{products.length} items</span>
                 </div>
                 {products.length
-                  ? <div className="product-grid">{products.map(p => <ProductCard key={p.id} product={p} onAdd={addToCart} onBuy={openProduct} />)}</div>
+                  ? <div className="product-grid">{products.map(p => <ProductCard key={p.id} product={p} onAdd={addToCart} onOpen={openProduct} />)}</div>
                   : (
                     <div className="empty-state">
                       <strong>NO ITEMS PUBLISHED YET</strong>
@@ -726,20 +588,15 @@ export default function App() {
       {/* LEAGUE */}
       {route.kind === 'section' && tab === 'league' && !settings.siteOffline && <LeaguePage onAdd={addToCart} onBuy={openProduct} offline={settings.leagueOffline} />}
 
-      {/* SHOWROOM */}
-      {route.kind === 'section' && tab === 'showroom' && !settings.siteOffline && <ShowroomPage products={products} onViewProduct={openShowroom} />}
-
-      {/* COMMUNITY */}
-      {route.kind === 'section' && tab === 'community' && !settings.siteOffline && <CommunityPage />}
-
-      {(route.kind === 'product' || route.kind === 'showroom') && !settings.siteOffline && (() => {
+      {route.kind === 'product' && !settings.siteOffline && (() => {
         const product = products.find(item => String(item.id) === route.productId);
         if (!productsLoaded) return <main className="empty-state product-route-empty"><strong>LOADING ITEM</strong></main>;
-        if (!product) return <main className="empty-state product-route-empty"><strong>PRODUCT NOT FOUND</strong><button type="button" onClick={() => navigate(route.kind === 'product' ? 'store' : 'showroom')}>BACK TO STORE</button></main>;
-        return route.kind === 'product'
-          ? <ProductDetails product={product} onAdd={addToCart} onShowroom={openShowroom} onBack={() => navigate('store')} />
-          : <ProductShowroomPage product={product} onBack={() => backToProduct(product)} />;
+        if (!product) return <main className="empty-state product-route-empty"><strong>PRODUCT NOT FOUND</strong><button type="button" onClick={() => navigate('store')}>BACK TO STORE</button></main>;
+        return <ProductDetails product={product} onAdd={addToCart} onBuy={beginCheckout} onBack={() => navigate('store')} />;
       })()}
+
+
+      {route.kind === 'checkout' && !settings.siteOffline && <CheckoutPage items={cart} total={cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0)} onBack={() => navigate('store')} onComplete={data => { window.location.assign(data.url); }} />}
 
       {/* OFFLINE - WHOLE SITE */}
       {settings.siteOffline && (
@@ -766,7 +623,7 @@ export default function App() {
       {!settings.siteOffline && <SiteFooter tab={tab} onNavigate={navigate} />}
 
       {/* CART */}
-      {cartOpen && !settings.siteOffline && <Cart items={cart} total={total} onClose={() => setCartOpen(false)} onCheckout={orderCart} />}
+      {cartOpen && !settings.siteOffline && <Cart items={cart} total={total} onClose={() => setCartOpen(false)} onCheckout={orderCart} onSetSize={setCartSize} />}
 
     </div>
   );

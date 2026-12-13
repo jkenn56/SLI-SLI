@@ -196,6 +196,7 @@ function renderStoreTab(body) {
         <div class="field"><label>FOUR PRODUCT PHOTOS ${editing ? '(SELECT ALL 4 TO REPLACE)' : '(SELECT ALL 4)'}</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
         <div class="field"><label>PRICE (RWF)</label><input name="price" type="number" min="1" value="${editing ? editing.price : ''}" required/></div>
+        <div class="field"><label>SIZES</label><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="custom-size-row"><input id="custom-size-input" type="text" maxlength="32" placeholder="Custom size"/><button type="button" class="row-btn" id="add-custom-size">ADD SIZE</button></div><div class="admin-custom-sizes" id="custom-size-tags"></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
         <button class="btn-primary" type="submit">${editing ? 'SAVE CHANGES' : 'PUBLISH TO STORE'}</button>
         <span data-msg aria-live="polite"></span>
       </form>
@@ -223,6 +224,24 @@ function renderStoreTab(body) {
         <span>Upload your first product above.</span>
       </div>`}`;
 
+  const sizeInput = document.getElementById('product-sizes');
+  const customSizes = new Set((editing?.sizes || []).filter(size => !['XS','S','M','L','XL','XXL','One size'].includes(size)));
+  const refreshSizes = () => {
+    const selected = [...document.querySelectorAll('[name="size-choice"]:checked')].map(input => input.value);
+    const values = [...new Set([...selected, ...customSizes])];
+    sizeInput.value = JSON.stringify(values);
+    document.getElementById('custom-size-tags').innerHTML = [...customSizes].map(size => `<button type="button" class="row-btn" data-remove-size="${esc(size)}">${esc(size)} REMOVE</button>`).join('');
+  };
+  document.querySelectorAll('[name="size-choice"]').forEach(input => input.addEventListener('change', refreshSizes));
+  document.getElementById('add-custom-size').addEventListener('click', () => {
+    const input = document.getElementById('custom-size-input'); const value = input.value.trim();
+    if (!value) return;
+    customSizes.add(value); input.value = ''; refreshSizes();
+  });
+  document.getElementById('custom-size-tags').addEventListener('click', event => {
+    const button = event.target.closest('[data-remove-size]'); if (button) { customSizes.delete(button.dataset.removeSize); refreshSizes(); }
+  });
+  refreshSizes();
   if (editing) document.querySelector('[data-cancel-edit]').addEventListener('click', cancelEdit);
 
   const list = document.querySelector('[data-list="product"]');
@@ -357,14 +376,14 @@ function renderLeagueTab(body) {
 
 /* ── SETTINGS TAB ── */
 
-function renderOrdersTab(body) {
-  body.innerHTML = `
-    <p class="section-label">ORDER MESSAGES</p>
-    <div class="empty-state">
-      <strong>ORDERS ARRIVE ON WHATSAPP</strong>
-      <span>When a customer orders, WhatsApp opens with the product and quantity filled in. The customer sends that message to +250 791 744 472. New orders appear in the WhatsApp account, not in this dashboard.</span>
-      <a class="btn-primary" href="https://wa.me/250791744472" target="_blank" rel="noreferrer">OPEN WHATSAPP</a>
-    </div>`;
+async function renderOrdersTab(body) {
+  body.innerHTML = '<p class="section-label">CUSTOMER ORDERS</p><div class="empty-state"><strong>LOADING ORDERS...</strong></div>';
+  try {
+    const response = await fetch(`${API}/orders`, { headers: { Authorization: `Bearer ${state.token}` } });
+    const orders = await response.json();
+    if (!response.ok) throw new Error(orders.message || 'Could not load orders.');
+    body.innerHTML = `<p class="section-label">CUSTOMER ORDERS (${orders.length})</p>${orders.length ? `<div class="product-list">${orders.map(order => `<article class="product-row order-row"><div class="product-row-info"><strong>${esc(order.email || 'Customer')} | ${esc(order.status || 'placed')}</strong><span>${new Date(order.createdAt).toLocaleString()}</span>${(order.items || []).map(item => `<span>${esc(item.name)}${item.size ? ` | SIZE ${esc(item.size)}` : ''} | QTY ${Number(item.qty) || 1} | RWF ${Number(item.price).toLocaleString()}</span>`).join('')}<b>TOTAL RWF ${Number(order.total).toLocaleString()}</b></div></article>`).join('')}</div>` : '<div class="empty-state"><strong>NO ORDERS YET</strong><span>New customer orders will appear here.</span></div>'}`;
+  } catch (error) { body.innerHTML = `<div class="empty-state"><strong>ORDERS COULD NOT LOAD</strong><span>${esc(error.message)}</span></div>`; }
 }
 
 function renderSettingsTab(body) {

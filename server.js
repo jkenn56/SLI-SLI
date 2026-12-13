@@ -14,7 +14,7 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
-const runtimeDir = process.env.VERCEL ? '/tmp/sli-benshi' : __dirname;
+const runtimeDir = process.env.DATA_DIR || (process.env.VERCEL ? '/tmp/sli-benshi' : __dirname);
 const uploadDir = path.join(runtimeDir, 'uploads');
 const FRONTEND_URL = (process.env.FRONTEND_URL || (process.env.VERCEL ? '/' : 'http://localhost:5173')).replace(/\/$/, '') || '/';
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -37,7 +37,7 @@ function readData() {
       ? JSON.parse(fs.readFileSync(dataPath, 'utf8'))
       : seedData;
     products = Array.isArray(raw.products)
-      ? raw.products.map(({ description, ...product }) => product)
+      ? raw.products.map(product => ({ ...product, sizes: Array.isArray(product.sizes) ? product.sizes : [] }))
       : [];
     lastLeague = Array.isArray(raw.league) ? raw.league : [];
     orders = Array.isArray(raw.orders) ? raw.orders : [];
@@ -282,37 +282,47 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.get('/api/products', (req, res) => {
-  // Public product listings show only the product name and price, even while
-  // an older cached frontend bundle is still in use by a visitor.
-  res.json(products.map(({ description, ...product }) => product));
+  // Legacy short descriptions remain stored but are never exposed; only a fullDescription may be shown.
+  res.json(products.map(({ description, ...product }) => ({ ...product, sizes: Array.isArray(product.sizes) ? product.sizes : [], fullDescription: product.fullDescription || '' })));
 });
 
+function parseSizes(value, fallback = []) {
+  if (value === undefined) return fallback;
+  let parsed;
+  try { parsed = typeof value === 'string' ? JSON.parse(value || '[]') : value; } catch { return null; }
+  if (!Array.isArray(parsed) || parsed.length > 24 || parsed.some(size => typeof size !== 'string' || !size.trim() || size.trim().length > 32)) return null;
+  return [...new Set(parsed.map(size => size.trim()))];
+}
+
 app.post('/api/products', requireAdmin, uploadProduct.array('photos', 4), (req, res) => {
-  const { name, description, price, stock, tag } = req.body;
+  const { name, price, tag } = req.body;
+  const sizes = parseSizes(req.body.sizes);
   const uploadedPhotos = req.files || [];
 
   if (!name || !price) {
     discardUploadedFiles(uploadedPhotos);
     return res.status(400).json({ message: 'Product name and price are required.' });
   }
+  if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
   if (uploadedPhotos.length !== 4) {
     discardUploadedFiles(uploadedPhotos);
     return res.status(400).json({ message: 'Upload all 4 product photos to publish this product.' });
   }
 
   const sourceName = uploadedPhotos[0]?.originalname || '';
-  const duplicate = products.find((item) => item.name === name && item.description === (description || '') && item.price === (Number(price) || 0) && item.stock === (Number(stock) || 0) && item.tag === (tag || 'DROP') && item.sourceName === sourceName);
+  const duplicate = products.find((item) => item.name === name && item.price === (Number(price) || 0) && JSON.stringify(item.sizes || []) === JSON.stringify(sizes) && item.sourceName === sourceName);
   if (duplicate) {
     discardUploadedFiles(uploadedPhotos);
-    return res.status(200).json(duplicate);
+    const { description, ...safeDuplicate } = duplicate;
+    return res.status(200).json({ ...safeDuplicate, sizes: Array.isArray(safeDuplicate.sizes) ? safeDuplicate.sizes : [], fullDescription: safeDuplicate.fullDescription || '' });
   }
 
   const product = {
     id: `product-${Date.now()}`,
     name,
-    description: description || '',
+    sizes,
     price: Number(price) || 0,
-    stock: Number(stock) || 0,
+    stock: 0,
     tag: tag || 'DROP',
     photoUrl: `/uploads/products/${uploadedPhotos[0].filename}`,
     photos: uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
@@ -321,15 +331,17 @@ app.post('/api/products', requireAdmin, uploadProduct.array('photos', 4), (req, 
 
   products.unshift(product);
   writeData();
-  return res.status(201).json(product);
+  return res.status(201).json({ ...product, fullDescription: '' });
 });
 
 app.put('/api/products/:id', requireAdmin, uploadProduct.array('photos', 4), (req, res) => {
   const product = products.find((p) => p.id === req.params.id);
   if (!product) return res.status(404).json({ message: 'Product not found.' });
 
-  const { name, description, price, stock, tag } = req.body;
+  const { name, price, stock, tag } = req.body;
   const uploadedPhotos = req.files || [];
+  const sizes = parseSizes(req.body.sizes, product.sizes || []);
+  if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
 
   if (uploadedPhotos.length && uploadedPhotos.length !== 4) {
     discardUploadedFiles(uploadedPhotos);
@@ -343,13 +355,14 @@ app.put('/api/products/:id', requireAdmin, uploadProduct.array('photos', 4), (re
     product.sourceName = uploadedPhotos[0].originalname || '';
   }
   if (name) product.name = name;
-  if (description !== undefined) product.description = description || '';
   if (price !== undefined) product.price = Number(price) || 0;
   if (stock !== undefined) product.stock = Number(stock) || 0;
   if (tag) product.tag = tag;
+  product.sizes = sizes;
 
   writeData();
-  return res.json(product);
+  const { description, ...safeProduct } = product;
+  return res.json({ ...safeProduct, sizes: Array.isArray(safeProduct.sizes) ? safeProduct.sizes : [], fullDescription: safeProduct.fullDescription || '' });
 });
 
 app.delete('/api/products/:id', requireAdmin, (req, res) => {
@@ -479,10 +492,13 @@ app.post('/api/checkout/session', (req, res) => {
     if (!item) {
       return res.status(400).json({ message: 'One of your items is no longer available.' });
     }
-    if (typeof item.stock === 'number' && item.stock < qty) {
+    const size = typeof line?.size === 'string' ? line.size.trim() : '';
+    const availableSizes = Array.isArray(item.sizes) ? item.sizes : [];
+    if (availableSizes.length && !availableSizes.includes(size)) return res.status(400).json({ message: `Choose a valid size for "${item.name}".` });
+    if (typeof item.stock === 'number' && item.stock > 0 && item.stock < qty) {
       return res.status(400).json({ message: `"${item.name}" only has ${item.stock} left in stock.` });
     }
-    lineItems.push({ id: item.id, name: item.name, price: Number(item.price) || 0, qty });
+    lineItems.push({ id: item.id, name: item.name, ...(size ? { size } : {}), price: Number(item.price) || 0, qty });
   }
 
   const total = lineItems.reduce((s, l) => s + l.price * l.qty, 0);
@@ -497,7 +513,7 @@ app.post('/api/checkout/session', (req, res) => {
 
   for (const line of lineItems) {
     const p = products.find((x) => x.id === line.id);
-    if (p && typeof p.stock === 'number') p.stock = Math.max(0, p.stock - line.qty);
+    if (p && typeof p.stock === 'number' && p.stock > 0) p.stock = Math.max(0, p.stock - line.qty);
   }
 
   orders.unshift(order);
@@ -550,7 +566,7 @@ app.get('/checkout/success', (req, res) => {
     <div class="order-id">${order.id}</div>
     <table>
       <tr><th>ITEM</th><th>PRICE</th><th>QTY</th><th>TOTAL</th></tr>
-      ${order.items.map(i => `<tr><td>${i.name}</td><td>RWF ${Number(i.price).toLocaleString()}</td><td>${i.qty}</td><td>RWF ${(i.price * i.qty).toLocaleString()}</td></tr>`).join('')}
+      ${order.items.map(i => `<tr><td>${i.name}${i.size ? ` (${i.size})` : ''}</td><td>RWF ${Number(i.price).toLocaleString()}</td><td>${i.qty}</td><td>RWF ${(i.price * i.qty).toLocaleString()}</td></tr>`).join('')}
       <tr class="total"><td colspan="3">TOTAL</td><td>RWF ${Number(order.total).toLocaleString()}</td></tr>
     </table>
     <p class="note">A confirmation was sent to <b>${order.email}</b>.<br/>We'll be in touch about shipping.</p>
@@ -564,8 +580,8 @@ app.get(['/admin', '/admin.html'], (req, res) => {
   res.sendFile(path.join(publicDir, 'admin.html'));
 });
 
-// Product and item-showroom pages are client-rendered; keep direct links and refreshes working.
-app.get(['/product/:id', '/showroom/:id'], (req, res) => {
+// Client routes are rendered by the root React app; keep direct links and refreshes working.
+app.get(['/product/:id', '/checkout'], (req, res) => {
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 
