@@ -83,7 +83,7 @@ function renderLogin() {
       const res = await fetch(`${API}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: fd.get('email').trim(), password: fd.get('password') }),
+        body: JSON.stringify({ email: fd.get('email').trim(), password: String(fd.get('password') || '').trim() }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Unable to sign in.');
@@ -192,6 +192,7 @@ function renderStoreTab(body) {
       ${editing ? `<button class="cancel-edit" data-cancel-edit>← CANCEL EDIT</button>` : ''}
       <p class="kicker">${editing ? 'EDIT PRODUCT' : 'UPLOAD PRODUCT'}</p>
       <h3>${editing ? esc(editing.name) : 'Add to SLI-Store'}</h3>
+      ${editing ? `<div class="product-edit-gallery" aria-label="Current product photos">${(Array.isArray(editing.photos) && editing.photos.length ? editing.photos : [editing.photoUrl].filter(Boolean)).slice(0, 4).map((photo, index) => `<figure><img src="${MEDIA}${photo}" alt="${esc(editing.name)} photo ${index + 1}"/><figcaption>PHOTO ${index + 1}</figcaption></figure>`).join('')}</div><p class="photo-help">Saved gallery photos. Select four images below to replace this gallery.</p>` : ''}
       <form id="store-form">
         <div class="field"><label>FOUR PRODUCT PHOTOS ${editing ? '(SELECT ALL 4 TO REPLACE)' : '(SELECT ALL 4)'}</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
@@ -204,10 +205,12 @@ function renderStoreTab(body) {
     <p class="section-label">PUBLISHED PRODUCTS (${state.products.length})</p>
     ${state.products.length ? `
       <div class="product-list" data-list="product">
-        ${state.products.map(p => `
+        ${state.products.map(p => {
+          const photos = (Array.isArray(p.photos) && p.photos.length ? p.photos : [p.photoUrl].filter(Boolean)).slice(0, 4);
+          return `
           <div class="product-row">
-            ${p.photoUrl
-              ? `<img src="${MEDIA}${p.photoUrl}" alt="${esc(p.name)}"/>`
+            ${photos.length
+              ? `<div class="product-row-gallery" aria-label="${photos.length} product photos">${photos.map((photo, index) => `<img src="${MEDIA}${photo}" alt="${esc(p.name)} photo ${index + 1}"/>`).join('')}</div>`
               : `<div class="product-row-thumb">NO IMG</div>`}
             <div class="product-row-info">
               <strong>${esc(p.name)}</strong>
@@ -217,7 +220,8 @@ function renderStoreTab(body) {
                 <button class="row-btn danger" data-delete="${p.id}">DELETE</button>
               </div>
             </div>
-          </div>`).join('')}
+          </div>`;
+        }).join('')}
       </div>` : `
       <div class="empty-state">
         <strong>NO PRODUCTS YET</strong>

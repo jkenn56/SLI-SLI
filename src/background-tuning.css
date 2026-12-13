@@ -31,7 +31,7 @@
 
 .app.light .nav,
 .app.light .nav.is-scrolled {
-  background: rgba(255, 255, 255, .94) !important;
+  background: rgba(244, 242, 236, .94) !important;
 }
 
 @media (max-width: 700px) {
@@ -41,18 +41,18 @@
   }
 
   .app.light {
-    --bg: #fff !important;
-    --panel: #fff !important;
-    --line: #d9dce0 !important;
+    --bg: #f4f2ec !important;
+    --panel: #f0eee7 !important;
+    --line: #d6d3ca !important;
   }
 
   .app.light .nav,
   .app.light .nav.is-scrolled {
-    background: rgba(255, 255, 255, .94) !important;
+    background: rgba(244, 242, 236, .94) !important;
   }
 
   .app.light .section#store-grid {
-    background: rgba(255, 255, 255, .7) !important;
+    background: rgba(244, 242, 236, .72) !important;
   }
 }
 
@@ -66,7 +66,7 @@
 
 body:has(.app.light),
 #root:has(.app.light) {
-  background: #fff !important;
+  background: #f4f2ec !important;
 }
 
 .app.light .product-image {

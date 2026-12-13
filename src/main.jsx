@@ -1,9 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import './background-tuning.css';
+import logoUrl from './assets/logo.png';
+import darkBackgroundUrl from './assets/sli-logo3d-dark.mp4';
+import lightBackgroundUrl from './assets/sli-logo3d-light.mp4';
 
 const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const API_ORIGIN = /^https?:\/\//i.test(API) ? API.replace(/\/api$/, '') : '';
+const mediaUrl = path => /^https?:\/\//i.test(String(path || '')) ? path : `${API_ORIGIN}${path || ''}`;
 const fmt = (n) => `RWF ${Number(n || 0).toLocaleString()}`;
 const WHATSAPP_PHONE = '250791744472';
 
@@ -18,6 +23,18 @@ function routeFromLocation() {
 function openWhatsAppOrder(items) {
   const href = whatsappOrderHref(items);
   window.open(href, '_blank', 'noopener,noreferrer');
+}
+
+function readSavedCart() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('sli-benshi-cart') || '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter(item => item && item.id != null && typeof item.name === 'string' && Number.isFinite(Number(item.price)) && Number.isInteger(Number(item.qty)) && Number(item.qty) > 0)
+      .map(item => ({ ...item, price: Number(item.price), qty: Number(item.qty), size: typeof item.size === 'string' ? item.size : '' }));
+  } catch {
+    return [];
+  }
 }
 
 function whatsappOrderHref(items, productUrl = '') {
@@ -94,7 +111,7 @@ function ProductCard({ product, onAdd, onOpen }) {
     <article className="product-card product-card-clickable" role="link" tabIndex={0} onClick={() => onOpen(product)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(product); } }}>
       <div className="product-image">
         {cover
-          ? <img src={`${API_ORIGIN}${cover}`} alt={product.name} />
+          ? <img src={mediaUrl(cover)} alt={product.name} />
           : null}
       </div>
       <div className="product-info">
@@ -108,13 +125,31 @@ function ProductCard({ product, onAdd, onOpen }) {
   );
 }
 
-function ProductDetails({ product, onAdd, onBuy, onBack }) {
+function ProductDetails({ product, onAdd, onBack }) {
   const photos = (Array.isArray(product.photos) && product.photos.length ? product.photos : [product.photoUrl].filter(Boolean)).slice(0, 4);
   const sizes = Array.isArray(product.sizes) ? product.sizes : [];
   const [activePhoto, setActivePhoto] = useState(0);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [size, setSize] = useState('');
   const [quantity, setQuantity] = useState(1);
   useEffect(() => { setActivePhoto(0); setSize(''); setQuantity(1); }, [product.id]);
+  useEffect(() => {
+    if (photos.length < 2 || photoViewerOpen) return undefined;
+    const timer = window.setInterval(() => {
+      setActivePhoto(current => (current + 1) % photos.length);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [product.id, photos.length, photoViewerOpen]);
+  useEffect(() => {
+    if (!photoViewerOpen) return undefined;
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setPhotoViewerOpen(false);
+      if (event.key === 'ArrowLeft') setActivePhoto(current => (current - 1 + photos.length) % photos.length);
+      if (event.key === 'ArrowRight') setActivePhoto(current => (current + 1) % photos.length);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [photoViewerOpen, photos.length]);
   const needsSize = sizes.length > 0;
   const valid = !needsSize || sizes.includes(size);
   const orderItem = { ...product, size: size || '', qty: quantity };
@@ -125,28 +160,44 @@ function ProductDetails({ product, onAdd, onBuy, onBack }) {
       <div className="product-glass-shell product-details-shell">
         <section className="product-details" aria-label={`${product.name} details`}>
           <div className="product-details-gallery product-glass-card">
-            <div className="product-details-main-image">{photos.length ? <img src={`${API_ORIGIN}${photos[activePhoto]}`} alt={`${product.name} view ${activePhoto + 1}`} /> : <span>NO PRODUCT PHOTOS</span>}</div>
-            {photos.length > 1 && <div className="product-details-thumbnails" aria-label="Product photos">{photos.map((photo, index) => <button type="button" key={photo} className={index === activePhoto ? 'active' : ''} onClick={() => setActivePhoto(index)} aria-label={`Show product photo ${index + 1}`}><img src={`${API_ORIGIN}${photo}`} alt="" /></button>)}</div>}
+            <div className="product-details-main-image">{photos.length ? <button type="button" className="product-image-zoom" onClick={() => setPhotoViewerOpen(true)} aria-label={`Enlarge ${product.name} photo ${activePhoto + 1}`}><img src={mediaUrl(photos[activePhoto])} alt={`${product.name} view ${activePhoto + 1}`} /><span className="product-image-zoom-hint">CLICK TO ENLARGE</span></button> : <span>NO PRODUCT PHOTOS</span>}</div>
+            {photos.length > 1 && <div className="product-details-thumbnails" aria-label="Product photos">{photos.map((photo, index) => <button type="button" key={photo} className={index === activePhoto ? 'active' : ''} onClick={() => setActivePhoto(index)} aria-label={`Show product photo ${index + 1}`}><img src={mediaUrl(photo)} alt="" /></button>)}</div>}
           </div>
           <div className="product-details-info product-glass-card">
             <h1>{product.name}</h1><strong className="product-details-price">{fmt(product.price)}</strong>
             {product.fullDescription && <p className="product-full-description">{product.fullDescription}</p>}
             {needsSize && <fieldset className="product-size-field"><legend>SIZE</legend><div className="product-size-options">{sizes.map(option => <button type="button" key={option} aria-pressed={size === option} className={size === option ? 'selected' : ''} onClick={() => setSize(option)}>{option}</button>)}</div>{!size && <span className="select-size-hint">Select size to continue</span>}</fieldset>}
-            <label className="product-quantity">QUANTITY <input type="number" min="1" max="99" value={quantity} onChange={event => setQuantity(Math.max(1, Math.min(99, Number(event.target.value) || 1)))} /></label>
-            <button type="button" className="product-details-order" disabled={!valid} onClick={() => onBuy(product, size, quantity)}>BUY NOW</button>
+            <div className="product-quantity"><span>QUANTITY</span><div className="product-quantity-controls"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity(value => Math.max(1, value - 1))}>&minus;</button><output aria-live="polite">{quantity}</output><button type="button" aria-label="Increase quantity" disabled={quantity >= 99} onClick={() => setQuantity(value => Math.min(99, value + 1))}>+</button></div></div>
             <a className={`product-details-order whatsapp-order${!valid ? ' disabled' : ''}`} aria-disabled={!valid} href={valid ? whatsappHref : undefined} target="_blank" rel="noopener noreferrer" onClick={event => { if (!valid) event.preventDefault(); }}>ORDER ON WHATSAPP</a>
             <button type="button" className="product-details-add" disabled={!valid} onClick={() => onAdd(product, size, quantity)}>ADD TO CART</button>
           </div>
         </section>
       </div>
+      {photoViewerOpen && <div className="product-photo-viewer" role="dialog" aria-modal="true" aria-label={`${product.name} photo viewer`} onClick={() => setPhotoViewerOpen(false)}><button type="button" className="product-photo-viewer-close" aria-label="Close enlarged photo" onClick={() => setPhotoViewerOpen(false)}>&times;</button>{photos.length > 1 && <button type="button" className="product-photo-viewer-arrow previous" aria-label="Previous photo" onClick={event => { event.stopPropagation(); setActivePhoto(current => (current - 1 + photos.length) % photos.length); }}>&lsaquo;</button>}<img src={mediaUrl(photos[activePhoto])} alt={`${product.name}, enlarged photo ${activePhoto + 1} of ${photos.length}`} onClick={event => event.stopPropagation()} />{photos.length > 1 && <button type="button" className="product-photo-viewer-arrow next" aria-label="Next photo" onClick={event => { event.stopPropagation(); setActivePhoto(current => (current + 1) % photos.length); }}>&rsaquo;</button>}<span className="product-photo-viewer-count">{activePhoto + 1} / {photos.length} &middot; ESC TO CLOSE</span></div>}
     </main>
   );
 }
 
-function CheckoutPage({ items, total, onBack, onComplete }) {
-  const [email, setEmail] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  async function submit(event) { event.preventDefault(); setBusy(true); setError(''); try { const response = await fetch(`${API}/checkout/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, items: items.map(({ id, qty, size }) => ({ id, qty, size })) }) }); const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Checkout could not be completed.'); onComplete(data); } catch (err) { setError(err.message); } finally { setBusy(false); } }
-  return <main className="checkout-page"><button type="button" className="product-page-back" onClick={onBack}>BACK</button><section className="checkout-card product-glass-card"><h1>CHECKOUT</h1><div className="checkout-summary">{items.map((item, index) => <p key={`${item.id}-${item.size || ''}-${index}`}><span>{item.name}{item.size ? ` / ${item.size}` : ''} x {item.qty}</span><b>{fmt(item.price * item.qty)}</b></p>)}<strong><span>TOTAL</span><b>{fmt(total)}</b></strong></div><form onSubmit={submit}><label htmlFor="checkout-email">EMAIL FOR ORDER CONFIRMATION</label><input id="checkout-email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /><button className="product-details-order" disabled={busy || !items.length}>{busy ? 'PLACING ORDER...' : 'PLACE ORDER'}</button>{error && <p role="alert">{error}</p>}</form></section></main>;
+function CheckoutPage({ items, total, onBack }) {
+  const whatsappHref = whatsappOrderHref(items);
+  return (
+    <main className="checkout-page cart-checkout-page">
+      <button type="button" className="product-page-back" onClick={onBack}>BACK TO STORE</button>
+      <section className="cart-checkout-card">
+        <p className="eyebrow">SLI-BENSHII / YOUR ORDER</p>
+        <h1>ORDER SUMMARY</h1>
+        {items.length ? <div className="cart-checkout-list">
+          {items.map((item, index) => <article className="cart-checkout-item" key={`${item.id}-${item.size || ''}-${index}`}>
+            <div><strong>{item.name}</strong>{item.size && <span>SIZE {item.size}</span>}<small>QUANTITY {item.qty} · {fmt(item.price)} EACH</small></div>
+            <b>{fmt(item.price * item.qty)}</b>
+          </article>)}
+          <div className="cart-checkout-total"><span>TOTAL</span><strong>{fmt(total)}</strong></div>
+          <a className="cart-checkout-order" href={whatsappHref} target="_blank" rel="noopener noreferrer">ORDER ON WHATSAPP</a>
+          <p className="cart-checkout-note">Your item list and quantities will be included in the WhatsApp message.</p>
+        </div> : <div className="empty-state"><strong>YOUR CART IS EMPTY</strong><span>Add items before placing an order.</span></div>}
+      </section>
+    </main>
+  );
 }
 
 /* â”€â”€â”€ CART DRAWER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
@@ -157,7 +208,7 @@ function Cart({ items, total, onClose, onCheckout, onSetSize }) {
       <aside className="drawer">
         <div className="drawer-head">
           <h2>YOUR CART</h2>
-          <button type="button" aria-label="Close cart" onClick={onClose}>X</button>
+          <button type="button" className="cart-close" aria-label="Close cart and continue shopping" onClick={onClose}><span aria-hidden="true">&times;</span><span>CONTINUE SHOPPING</span></button>
         </div>
         {items.length
           ? items.map(it => (
@@ -176,17 +227,46 @@ function Cart({ items, total, onClose, onCheckout, onSetSize }) {
 }
 
 /* â”€â”€â”€ LEAGUE OPENING VIDEO â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+function PlaybackRateVideo({ src, playbackRate = 1, ...videoProps }) {
+  const videoRef = useRef(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+    const setPlaybackRate = () => {
+      if (video.defaultPlaybackRate !== playbackRate) video.defaultPlaybackRate = playbackRate;
+      if (video.playbackRate !== playbackRate) video.playbackRate = playbackRate;
+    };
+    setPlaybackRate();
+    video.addEventListener('loadedmetadata', setPlaybackRate);
+    video.addEventListener('ratechange', setPlaybackRate);
+    return () => {
+      video.removeEventListener('loadedmetadata', setPlaybackRate);
+      video.removeEventListener('ratechange', setPlaybackRate);
+    };
+  }, [src, playbackRate]);
+  return <video {...videoProps} ref={videoRef} src={src} />;
+}
+
 function LeagueOpeningVideo() {
   const [done, setDone] = useState(false);
+  const [started, setStarted] = useState(false);
+  useEffect(() => {
+    if (done || started) return undefined;
+    const fallback = window.setTimeout(() => setDone(true), 10000);
+    return () => window.clearTimeout(fallback);
+  }, [done, started]);
   if (done) return null;
   return (
     <div className="league-cinematic">
-      <video
+      <PlaybackRateVideo
         className="league-cinematic-video"
         src="/last-league-final.mp4"
+        playbackRate={1.5}
         autoPlay
         muted
         playsInline
+        onPlaying={() => setStarted(true)}
+        onError={() => setDone(true)}
         onEnded={() => setDone(true)}
       />
     </div>
@@ -196,9 +276,20 @@ function LeagueOpeningVideo() {
 /* â”€â”€â”€ LEAGUE PAGE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 function LeaguePage({ onAdd, onBuy, offline }) {
   const [items, setItems] = useState([]);
+  const [feedStatus, setFeedStatus] = useState('loading');
 
   useEffect(() => {
-    fetch(`${API}/last-league`).then(r => r.ok ? r.json() : []).then(setItems).catch(() => {});
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    fetch(`${API}/last-league`, { signal: controller.signal })
+      .then(response => {
+        if (!response.ok) throw new Error('Broadcast feed is unavailable.');
+        return response.json();
+      })
+      .then(data => { setItems(Array.isArray(data) ? data : []); setFeedStatus('ready'); })
+      .catch(() => setFeedStatus('error'))
+      .finally(() => window.clearTimeout(timeout));
+    return () => { window.clearTimeout(timeout); controller.abort(); };
   }, []);
 
   if (offline) {
@@ -228,7 +319,15 @@ function LeaguePage({ onAdd, onBuy, offline }) {
           <span>{items.length} broadcasts</span>
         </div>
 
-        {items.length === 0 && (
+        {feedStatus === 'loading' && <div className="empty-state"><strong>CONNECTING TO BROADCASTS</strong><span>Loading the Last League feed…</span></div>}
+        {feedStatus === 'error' && (
+          <div className="empty-state">
+            <strong>BROADCAST FEED UNAVAILABLE</strong>
+            <span>Try again in a moment, or open the admin page to check published broadcasts.</span>
+            <a href={`${API_ORIGIN}/admin.html`}>OPEN ADMIN</a>
+          </div>
+        )}
+        {feedStatus === 'ready' && items.length === 0 && (
           <div className="empty-state">
             <strong>SIGNAL LOST</strong>
             <span>No broadcasts have been published yet.<br />Check back soon - the Last League Final is coming.</span>
@@ -240,8 +339,8 @@ function LeaguePage({ onAdd, onBuy, offline }) {
             {/* video */}
             <div className="league-video-wrap">
               {item.videoUrl
-                ? <video
-                    src={`${API_ORIGIN}${item.videoUrl}`}
+                ? <StandardSpeedVideo
+                    src={mediaUrl(item.videoUrl)}
                     controls
                     playsInline
                   />
@@ -259,7 +358,7 @@ function LeaguePage({ onAdd, onBuy, offline }) {
                 <div className="league-product">
                   <div className="league-product-img">
                     {item.product.photos?.[0] || item.product.photoUrl
-                      ? <img src={`${API_ORIGIN}${item.product.photos?.[0] || item.product.photoUrl}`} alt={item.product.name} />
+                      ? <img src={mediaUrl(item.product.photos?.[0] || item.product.photoUrl)} alt={item.product.name} />
                       : null}
                   </div>
                   <div className="league-product-info">
@@ -392,7 +491,7 @@ function ReopeningNotificationForm() {
 
 export default function App() {
   const [products, setProducts] = useState([]);
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState(readSavedCart);
   const [cartOpen, setCartOpen] = useState(false);
   const [route, setRoute] = useState(routeFromLocation);
   const [productsLoaded, setProductsLoaded] = useState(false);
@@ -446,6 +545,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    try { window.localStorage.setItem('sli-benshi-cart', JSON.stringify(cart)); } catch {}
+  }, [cart]);
+
+  useEffect(() => {
     fetch(`${API}/settings`).then(r => r.ok ? r.json() : null).then(s => { if (s) setSettings(s); }).catch(() => {});
   }, []);
 
@@ -489,13 +592,6 @@ export default function App() {
     window.scrollTo({ top: 0 });
   }
 
-  function beginCheckout(product, size, quantity) {
-    setCart([{ ...product, size, qty: quantity }]);
-    setRoute({ kind: 'checkout' });
-    window.history.pushState({}, '', '/checkout');
-    window.scrollTo({ top: 0 });
-  }
-
   function navigate(t) {
     setTab(t);
     setRoute({ kind: 'section', section: t });
@@ -513,13 +609,26 @@ export default function App() {
 
   return (
     <div className={`app ${dark ? 'dark' : 'light'}`}>
-      {!settings.siteOffline && <div className="rotating-sli-scene" aria-hidden="true"><div className="rotating-sli-prism"><div className="rotating-sli-face prism-front"><span>SLI-BENSHII</span></div><div className="rotating-sli-face prism-side"><span>SLI-BENSHII</span></div><div className="rotating-sli-face prism-back"><span>SLI-BENSHII</span></div></div></div>}
+      {!settings.siteOffline && (
+        <video
+          className={`site-background-video is-visible${scrolled ? ' is-blurred' : ''}`}
+          key={dark ? 'dark-background' : 'light-background'}
+          src={dark ? darkBackgroundUrl : lightBackgroundUrl}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+      )}
       {intro && <Intro onDone={() => setIntro(false)} />}
 
       {/* NAV */}
       <header ref={navRef} className={`nav${scrolled ? ' is-scrolled' : ''}`}>
         <button className="brand" onClick={() => navigate('store')} aria-label="SLI-BENSHII home">
-          <img src="/logo.png" alt="SLI-BENSHII" className="brand-logo" />
+          <img src={logoUrl} alt="SLI-BENSHII" className="brand-logo" />
         </button>
 
         <div className={`nav-menu${menuOpen ? ' is-open' : ''}`}>
@@ -592,11 +701,11 @@ export default function App() {
         const product = products.find(item => String(item.id) === route.productId);
         if (!productsLoaded) return <main className="empty-state product-route-empty"><strong>LOADING ITEM</strong></main>;
         if (!product) return <main className="empty-state product-route-empty"><strong>PRODUCT NOT FOUND</strong><button type="button" onClick={() => navigate('store')}>BACK TO STORE</button></main>;
-        return <ProductDetails product={product} onAdd={addToCart} onBuy={beginCheckout} onBack={() => navigate('store')} />;
+        return <ProductDetails product={product} onAdd={addToCart} onBack={() => navigate('store')} />;
       })()}
 
 
-      {route.kind === 'checkout' && !settings.siteOffline && <CheckoutPage items={cart} total={cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0)} onBack={() => navigate('store')} onComplete={data => { window.location.assign(data.url); }} />}
+      {route.kind === 'checkout' && !settings.siteOffline && <CheckoutPage items={cart} total={cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0)} onBack={() => navigate('store')} />}
 
       {/* OFFLINE - WHOLE SITE */}
       {settings.siteOffline && (

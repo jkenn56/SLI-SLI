@@ -4,6 +4,8 @@ import multer from 'multer';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
+import { get as getBlob, put as putBlob } from '@vercel/blob';
+import { handleUpload } from '@vercel/blob/client';
 import seedData from './data-seed.js';
 import fs from 'fs';
 import path from 'path';
@@ -15,6 +17,11 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
 const runtimeDir = process.env.DATA_DIR || (process.env.VERCEL ? '/tmp/sli-benshi' : __dirname);
+const isVercel = Boolean(process.env.VERCEL);
+const hasBlobWriteToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const blobDataConfigured = hasBlobWriteToken || Boolean(process.env.BLOB_STORE_ID && process.env.VERCEL_OIDC_TOKEN);
+const catalogBlobPath = 'sli-benshii/catalog.json';
+const settingsBlobPath = 'sli-benshii/settings.json';
 const uploadDir = path.join(runtimeDir, 'uploads');
 const FRONTEND_URL = (process.env.FRONTEND_URL || (process.env.VERCEL ? '/' : 'http://localhost:5173')).replace(/\/$/, '') || '/';
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -31,28 +38,62 @@ let products = [];
 let lastLeague = [];
 let orders = [];
 
-function readData() {
+async function readData() {
   try {
-    const raw = fs.existsSync(dataPath)
-      ? JSON.parse(fs.readFileSync(dataPath, 'utf8'))
-      : seedData;
+    let raw;
+    if (isVercel && blobDataConfigured) {
+      const stored = await getBlob(catalogBlobPath, { access: 'public' });
+      raw = stored?.stream
+        ? await new Response(stored.stream).json()
+        : fs.existsSync(path.join(__dirname, 'data.json'))
+          ? JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'))
+          : seedData;
+    } else {
+      raw = fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : seedData;
+    }
     products = Array.isArray(raw.products)
       ? raw.products.map(product => ({ ...product, sizes: Array.isArray(product.sizes) ? product.sizes : [] }))
       : [];
     lastLeague = Array.isArray(raw.league) ? raw.league : [];
     orders = Array.isArray(raw.orders) ? raw.orders : [];
   } catch (error) {
-    products = [];
-    lastLeague = [];
+    console.error('Could not load saved catalog:', error.message);
+    products = Array.isArray(seedData.products) ? seedData.products : [];
+    lastLeague = Array.isArray(seedData.league) ? seedData.league : [];
     orders = [];
   }
 }
 
-function writeData() {
+async function writeData() {
+  if (isVercel) {
+    if (!blobDataConfigured) {
+      const error = new Error('Persistent storage is not connected. Connect a public Vercel Blob store and its BLOB_READ_WRITE_TOKEN, then redeploy.');
+      error.status = 503;
+      throw error;
+    }
+    await putBlob(catalogBlobPath, JSON.stringify({ products, league: lastLeague }), {
+      access: 'public',
+      allowOverwrite: true,
+      addRandomSuffix: false,
+      contentType: 'application/json',
+      cacheControlMaxAge: 60,
+    });
+    return;
+  }
   fs.writeFileSync(dataPath, JSON.stringify({ products, league: lastLeague, orders }, null, 2));
 }
 
-readData();
+async function commitData(res, payload, status = 200) {
+  try {
+    await writeData();
+    return res.status(status).json(payload);
+  } catch (error) {
+    await readData();
+    return res.status(error.status || 500).json({ message: error.message || 'Could not save changes.' });
+  }
+}
+
+const dataReady = readData();
 
 function safeUnlink(relUrl) {
   try {
@@ -85,15 +126,31 @@ const mailer = mailerConfigured ? nodemailer.createTransport({
 }) : null;
 let reopeningSubscribers = [];
 
-function readSettings() {
+async function readSettings() {
   try {
+    if (isVercel && blobDataConfigured) {
+      const stored = await getBlob(settingsBlobPath, { access: 'public' });
+      return stored?.stream ? { ...defaultSettings, ...await new Response(stored.stream).json() } : { ...defaultSettings };
+    }
     return { ...defaultSettings, ...JSON.parse(fs.readFileSync(settingsPath, 'utf8')) };
   } catch (error) {
     return { ...defaultSettings };
   }
 }
 
-function writeSettings(settings) {
+async function writeSettings(settings) {
+  if (isVercel) {
+    if (!blobDataConfigured) {
+      const error = new Error('Persistent storage is not connected. Connect Vercel Blob, then redeploy.');
+      error.status = 503;
+      throw error;
+    }
+    await putBlob(settingsBlobPath, JSON.stringify(settings), {
+      access: 'public', allowOverwrite: true, addRandomSuffix: false,
+      contentType: 'application/json', cacheControlMaxAge: 60,
+    });
+    return;
+  }
   fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
 }
 
@@ -142,6 +199,10 @@ async function notifyReopeningSubscribers() {
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+app.use(async (req, res, next) => {
+  try { await dataReady; next(); }
+  catch (error) { next(error); }
+});
 app.use('/uploads', express.static(uploadDir));
 app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads')));
 const publicDir = path.join(__dirname, 'public');
@@ -193,16 +254,74 @@ function requireAdmin(req, res, next) {
   }
 }
 
+function requirePersistentStorage(req, res, next) {
+  if (isVercel && !blobDataConfigured) {
+    return res.status(503).json({ message: 'Persistent storage is not connected. Connect a public Vercel Blob store and its BLOB_READ_WRITE_TOKEN, then redeploy.' });
+  }
+  return next();
+}
+
+function requireBlobClientUploads(req, res, next) {
+  if (isVercel && !hasBlobWriteToken) {
+    return res.status(503).json({ message: 'Large uploads require BLOB_READ_WRITE_TOKEN. Connect the Vercel Blob store with its read-write token and redeploy.' });
+  }
+  return next();
+}
+
+function verifyAdminToken(token) {
+  if (!adminConfigured || !token) throw new Error('Admin authentication required.');
+  const payload = jwt.verify(token, JWT_SECRET);
+  if (payload.role !== 'admin') throw new Error('Admin access only.');
+  return payload;
+}
+
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, message: 'SLI-BENSHII backend is running.' });
 });
 
-app.get('/api/settings', (req, res) => {
-  res.json({ ...readSettings(), emailNotificationsEnabled: mailerConfigured });
+app.get('/api/storage/status', (req, res) => {
+  res.json({
+    persistentCatalog: !isVercel || blobDataConfigured,
+    directUploads: isVercel && hasBlobWriteToken,
+    remoteUploadsRequired: isVercel,
+  });
 });
 
-app.put('/api/settings', requireAdmin, async (req, res) => {
-  const previousSettings = readSettings();
+app.post('/api/blob-upload', async (req, res) => {
+  if (!isVercel || !hasBlobWriteToken) {
+    return res.status(503).json({ message: 'Vercel Blob uploads are not connected. Add a Blob store and BLOB_READ_WRITE_TOKEN, then redeploy.' });
+  }
+  try {
+    const response = await handleUpload({
+      body: req.body,
+      request: req,
+      onBeforeGenerateToken: async (pathname, clientPayload) => {
+        const payload = JSON.parse(clientPayload || '{}');
+        verifyAdminToken(payload.token);
+        const folder = payload.folder === 'league' ? 'league' : payload.folder === 'products' ? 'products' : '';
+        if (!folder || !pathname.startsWith(`uploads/${folder}/`)) throw new Error('Invalid upload destination.');
+        return {
+          addRandomSuffix: true,
+          allowedContentTypes: folder === 'league'
+            ? ['video/mp4', 'video/webm', 'video/quicktime']
+            : ['image/jpeg', 'image/png', 'image/webp', 'image/avif'],
+          maximumSizeInBytes: folder === 'league' ? 500 * 1024 * 1024 : 8 * 1024 * 1024,
+          tokenPayload: JSON.stringify({ folder }),
+        };
+      },
+    });
+    return res.json(response);
+  } catch (error) {
+    return res.status(400).json({ message: error.message || 'Blob upload could not be authorized.' });
+  }
+});
+
+app.get('/api/settings', async (req, res) => {
+  res.json({ ...await readSettings(), emailNotificationsEnabled: mailerConfigured });
+});
+
+app.put('/api/settings', requireAdmin, requirePersistentStorage, async (req, res) => {
+  const previousSettings = await readSettings();
   const reopeningAtInput = typeof req.body?.reopeningAt === 'string' ? req.body.reopeningAt.trim() : '';
   const reopeningAtDate = reopeningAtInput ? new Date(reopeningAtInput) : null;
   if (reopeningAtInput && Number.isNaN(reopeningAtDate.getTime())) {
@@ -215,7 +334,7 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
     reopeningAt: reopeningAtDate ? reopeningAtDate.toISOString() : '',
   };
   try {
-    writeSettings(settings);
+    await writeSettings(settings);
     let notificationWarning = '';
     if (previousSettings.siteOffline && !settings.siteOffline && reopeningSubscribers.length) {
       if (!mailer) {
@@ -238,7 +357,7 @@ app.post('/api/notifications/subscribe', async (req, res) => {
   if (!mailer) {
     return res.status(503).json({ message: 'Email alerts are not available right now.' });
   }
-  if (!readSettings().siteOffline) {
+  if (!(await readSettings()).siteOffline) {
     return res.status(409).json({ message: 'The site is online; no reopening alert is needed.' });
   }
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
@@ -281,6 +400,10 @@ app.post('/api/auth/login', (req, res) => {
   });
 });
 
+app.get('/api/auth/session', requireAdmin, (req, res) => {
+  res.json({ user: { email: req.user.email, role: req.user.role } });
+});
+
 app.get('/api/products', (req, res) => {
   // Legacy short descriptions remain stored but are never exposed; only a fullDescription may be shown.
   res.json(products.map(({ description, ...product }) => ({ ...product, sizes: Array.isArray(product.sizes) ? product.sizes : [], fullDescription: product.fullDescription || '' })));
@@ -294,17 +417,18 @@ function parseSizes(value, fallback = []) {
   return [...new Set(parsed.map(size => size.trim()))];
 }
 
-app.post('/api/products', requireAdmin, uploadProduct.array('photos', 4), (req, res) => {
+app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadProduct.array('photos', 4), (req, res) => {
   const { name, price, tag } = req.body;
   const sizes = parseSizes(req.body.sizes);
   const uploadedPhotos = req.files || [];
+  const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && /^https:\/\//i.test(url)) : [];
 
   if (!name || !price) {
     discardUploadedFiles(uploadedPhotos);
     return res.status(400).json({ message: 'Product name and price are required.' });
   }
   if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
-  if (uploadedPhotos.length !== 4) {
+  if (uploadedPhotos.length !== 4 && photoUrls.length !== 4) {
     discardUploadedFiles(uploadedPhotos);
     return res.status(400).json({ message: 'Upload all 4 product photos to publish this product.' });
   }
@@ -324,35 +448,35 @@ app.post('/api/products', requireAdmin, uploadProduct.array('photos', 4), (req, 
     price: Number(price) || 0,
     stock: 0,
     tag: tag || 'DROP',
-    photoUrl: `/uploads/products/${uploadedPhotos[0].filename}`,
-    photos: uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
-    sourceName,
+    photoUrl: photoUrls[0] || `/uploads/products/${uploadedPhotos[0].filename}`,
+    photos: photoUrls.length === 4 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
+    sourceName: req.body.sourceName || sourceName,
   };
 
   products.unshift(product);
-  writeData();
-  return res.status(201).json({ ...product, fullDescription: '' });
+  return commitData(res, { ...product, fullDescription: '' }, 201);
 });
 
-app.put('/api/products/:id', requireAdmin, uploadProduct.array('photos', 4), (req, res) => {
+app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadProduct.array('photos', 4), (req, res) => {
   const product = products.find((p) => p.id === req.params.id);
   if (!product) return res.status(404).json({ message: 'Product not found.' });
 
   const { name, price, stock, tag } = req.body;
   const uploadedPhotos = req.files || [];
+  const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && /^https:\/\//i.test(url)) : [];
   const sizes = parseSizes(req.body.sizes, product.sizes || []);
   if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
 
-  if (uploadedPhotos.length && uploadedPhotos.length !== 4) {
+  if ((uploadedPhotos.length && uploadedPhotos.length !== 4) || (photoUrls.length && photoUrls.length !== 4)) {
     discardUploadedFiles(uploadedPhotos);
     return res.status(400).json({ message: 'When replacing product photos, upload all 4 photos together.' });
   }
-  if (uploadedPhotos.length === 4) {
+  if (uploadedPhotos.length === 4 || photoUrls.length === 4) {
     const oldPhotos = new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean));
     oldPhotos.forEach(safeUnlink);
-    product.photos = uploadedPhotos.map((file) => `/uploads/products/${file.filename}`);
+    product.photos = photoUrls.length === 4 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`);
     product.photoUrl = product.photos[0];
-    product.sourceName = uploadedPhotos[0].originalname || '';
+    product.sourceName = req.body.sourceName || uploadedPhotos[0]?.originalname || '';
   }
   if (name) product.name = name;
   if (price !== undefined) product.price = Number(price) || 0;
@@ -360,19 +484,17 @@ app.put('/api/products/:id', requireAdmin, uploadProduct.array('photos', 4), (re
   if (tag) product.tag = tag;
   product.sizes = sizes;
 
-  writeData();
   const { description, ...safeProduct } = product;
-  return res.json({ ...safeProduct, sizes: Array.isArray(safeProduct.sizes) ? safeProduct.sizes : [], fullDescription: safeProduct.fullDescription || '' });
+  return commitData(res, { ...safeProduct, sizes: Array.isArray(safeProduct.sizes) ? safeProduct.sizes : [], fullDescription: safeProduct.fullDescription || '' });
 });
 
-app.delete('/api/products/:id', requireAdmin, (req, res) => {
+app.delete('/api/products/:id', requireAdmin, requirePersistentStorage, (req, res) => {
   const idx = products.findIndex((p) => p.id === req.params.id);
   if (idx === -1) return res.status(404).json({ message: 'Product not found.' });
 
   const [removed] = products.splice(idx, 1);
   new Set([removed.photoUrl, ...(Array.isArray(removed.photos) ? removed.photos : [])].filter(Boolean)).forEach(safeUnlink);
-  writeData();
-  return res.json({ success: true });
+  return commitData(res, { success: true });
 });
 
 app.get('/api/last-league', (req, res) => {
@@ -397,7 +519,7 @@ const uploadLeague = multer({
   limits: { fileSize: 500 * 1024 * 1024 },
 });
 
-app.post('/api/last-league', requireAdmin, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
+app.post('/api/last-league', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
   const { episodeTitle, description, name, productDescription, price, tag } = req.body;
 
   if (!episodeTitle) {
@@ -406,43 +528,47 @@ app.post('/api/last-league', requireAdmin, uploadLeague.fields([{ name: 'video',
 
   const videoFile = req.files?.video?.[0];
   const photoFile = req.files?.productPhoto?.[0];
+  const videoUrl = typeof req.body.videoUrl === 'string' && /^https:\/\//i.test(req.body.videoUrl) ? req.body.videoUrl : '';
+  const productPhotoUrl = typeof req.body.productPhotoUrl === 'string' && /^https:\/\//i.test(req.body.productPhotoUrl) ? req.body.productPhotoUrl : '';
+  if (!videoFile && !videoUrl) return res.status(400).json({ message: 'Choose an episode video before publishing.' });
 
   const item = {
     id: `league-${Date.now()}`,
     episodeTitle,
     description: description || '',
-    videoUrl: videoFile ? `/uploads/league/${videoFile.filename}` : '',
+    videoUrl: videoUrl || (videoFile ? `/uploads/league/${videoFile.filename}` : ''),
     product: {
       id: `league-product-${Date.now()}`,
       name: name || '',
       description: productDescription || '',
       price: Number(price) || 0,
       tag: tag || 'SPECIAL',
-      photoUrl: photoFile ? `/uploads/products/${photoFile.filename}` : '',
+      photoUrl: productPhotoUrl || (photoFile ? `/uploads/products/${photoFile.filename}` : ''),
     },
   };
 
   lastLeague.unshift(item);
-  writeData();
-  return res.status(201).json(item);
+  return commitData(res, item, 201);
 });
 
-app.put('/api/last-league/:id', requireAdmin, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
+app.put('/api/last-league/:id', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
   const item = lastLeague.find((l) => l.id === req.params.id);
   if (!item) return res.status(404).json({ message: 'Broadcast not found.' });
 
   const { episodeTitle, description, name, productDescription, price, tag } = req.body;
   const videoFile = req.files?.video?.[0];
   const photoFile = req.files?.productPhoto?.[0];
+  const videoUrl = typeof req.body.videoUrl === 'string' && /^https:\/\//i.test(req.body.videoUrl) ? req.body.videoUrl : '';
+  const productPhotoUrl = typeof req.body.productPhotoUrl === 'string' && /^https:\/\//i.test(req.body.productPhotoUrl) ? req.body.productPhotoUrl : '';
 
-  if (videoFile) {
+  if (videoUrl || videoFile) {
     if (item.videoUrl) safeUnlink(item.videoUrl);
-    item.videoUrl = `/uploads/league/${videoFile.filename}`;
+    item.videoUrl = videoUrl || `/uploads/league/${videoFile.filename}`;
   }
-  if (photoFile) {
+  if (productPhotoUrl || photoFile) {
     item.product = item.product || {};
     if (item.product.photoUrl) safeUnlink(item.product.photoUrl);
-    item.product.photoUrl = `/uploads/products/${photoFile.filename}`;
+    item.product.photoUrl = productPhotoUrl || `/uploads/products/${photoFile.filename}`;
   }
   if (episodeTitle) item.episodeTitle = episodeTitle;
   if (description !== undefined) item.description = description || '';
@@ -453,19 +579,17 @@ app.put('/api/last-league/:id', requireAdmin, uploadLeague.fields([{ name: 'vide
   if (price !== undefined) item.product.price = Number(price) || 0;
   if (tag) item.product.tag = tag;
 
-  writeData();
-  return res.json(item);
+  return commitData(res, item);
 });
 
-app.delete('/api/last-league/:id', requireAdmin, (req, res) => {
+app.delete('/api/last-league/:id', requireAdmin, requirePersistentStorage, (req, res) => {
   const idx = lastLeague.findIndex((l) => l.id === req.params.id);
   if (idx === -1) return res.status(404).json({ message: 'Broadcast not found.' });
 
   const [removed] = lastLeague.splice(idx, 1);
   if (removed.videoUrl) safeUnlink(removed.videoUrl);
   if (removed.product?.photoUrl) safeUnlink(removed.product.photoUrl);
-  writeData();
-  return res.json({ success: true });
+  return commitData(res, { success: true });
 });
 
 function findCartItem(id) {
@@ -517,8 +641,7 @@ app.post('/api/checkout/session', (req, res) => {
   }
 
   orders.unshift(order);
-  writeData();
-  return res.json({ url: `/checkout/success?order=${order.id}`, order });
+  return commitData(res, { url: `/checkout/success?order=${order.id}`, order });
 });
 
 app.get('/api/orders', requireAdmin, (req, res) => {
@@ -529,8 +652,7 @@ app.delete('/api/orders/:id', requireAdmin, (req, res) => {
   const idx = orders.findIndex((o) => o.id === req.params.id);
   if (idx === -1) return res.status(404).json({ message: 'Order not found.' });
   orders.splice(idx, 1);
-  writeData();
-  return res.json({ success: true });
+  return commitData(res, { success: true });
 });
 
 app.get('/checkout/success', (req, res) => {
