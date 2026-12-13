@@ -13,3 +13,5 @@
 **/settings.json
 **/reopening-subscribers.json
 /uploads/
+.vercel
+.env*
