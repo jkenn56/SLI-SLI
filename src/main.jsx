@@ -10,7 +10,9 @@ const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const API_ORIGIN = /^https?:\/\//i.test(API) ? API.replace(/\/api$/, '') : '';
 const mediaUrl = path => /^https?:\/\//i.test(String(path || '')) ? path : `${API_ORIGIN}${path || ''}`;
 const fmt = (n) => `RWF ${Number(n || 0).toLocaleString()}`;
-const WHATSAPP_PHONE = '250791744472';
+const MOBILE_MONEY_NUMBER = '0791744472';
+const MOBILE_MONEY_USSD = `*182*1*1*${MOBILE_MONEY_NUMBER}`;
+const MOBILE_MONEY_NAMES = ['BYIRINGIRO Pierrot', 'Luron Lune'];
 
 function routeFromLocation() {
   const productMatch = window.location.pathname.match(/^\/product\/([^/]+)\/?$/);
@@ -18,11 +20,6 @@ function routeFromLocation() {
   if (window.location.pathname === '/checkout') return { kind: 'checkout' };
   const section = window.location.hash.slice(1);
   return { kind: 'section', section: ['store', 'league'].includes(section) ? section : 'store' };
-}
-
-function openWhatsAppOrder(items) {
-  const href = whatsappOrderHref(items);
-  window.open(href, '_blank', 'noopener,noreferrer');
 }
 
 function readSavedCart() {
@@ -35,18 +32,6 @@ function readSavedCart() {
   } catch {
     return [];
   }
-}
-
-function whatsappOrderHref(items, productUrl = '') {
-  const lines = items.map(item => `- ${item.name}${item.size ? ` | Size: ${item.size}` : ''} | Quantity: ${item.qty} | ${fmt(item.price)} each${productUrl ? ` | ${productUrl}` : ''}`);
-  const total = items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 1), 0);
-  const message = [
-    'Hi SLI-BENSHII, I would like to place this order:',
-    ...lines,
-    `Total: ${fmt(total)}`,
-    'Please let me know the next steps for delivery.',
-  ].join('\n');
-  return `https://wa.me/${WHATSAPP_PHONE}?text=${encodeURIComponent(message)}`;
 }
 
 /* â”€â”€â”€ INTRO â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
@@ -125,7 +110,7 @@ function ProductCard({ product, onAdd, onOpen }) {
   );
 }
 
-function ProductDetails({ product, onAdd, onBack }) {
+function ProductDetails({ product, onAdd, onBuy, onBack }) {
   const photos = (Array.isArray(product.photos) && product.photos.length ? product.photos : [product.photoUrl].filter(Boolean)).slice(0, 4);
   const sizes = Array.isArray(product.sizes) ? product.sizes : [];
   const [activePhoto, setActivePhoto] = useState(0);
@@ -152,8 +137,6 @@ function ProductDetails({ product, onAdd, onBack }) {
   }, [photoViewerOpen, photos.length]);
   const needsSize = sizes.length > 0;
   const valid = !needsSize || sizes.includes(size);
-  const orderItem = { ...product, size: size || '', qty: quantity };
-  const whatsappHref = whatsappOrderHref([orderItem], `${window.location.origin}/product/${encodeURIComponent(product.id)}`);
   return (
     <main className="product-page">
       <button type="button" className="product-page-back" onClick={onBack}>BACK TO STORE</button>
@@ -168,7 +151,7 @@ function ProductDetails({ product, onAdd, onBack }) {
             {product.fullDescription && <p className="product-full-description">{product.fullDescription}</p>}
             {needsSize && <fieldset className="product-size-field"><legend>SIZE</legend><div className="product-size-options">{sizes.map(option => <button type="button" key={option} aria-pressed={size === option} className={size === option ? 'selected' : ''} onClick={() => setSize(option)}>{option}</button>)}</div>{!size && <span className="select-size-hint">Select size to continue</span>}</fieldset>}
             <div className="product-quantity"><span>QUANTITY</span><div className="product-quantity-controls"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity(value => Math.max(1, value - 1))}>&minus;</button><output aria-live="polite">{quantity}</output><button type="button" aria-label="Increase quantity" disabled={quantity >= 99} onClick={() => setQuantity(value => Math.min(99, value + 1))}>+</button></div></div>
-            <a className={`product-details-order whatsapp-order${!valid ? ' disabled' : ''}`} aria-disabled={!valid} href={valid ? whatsappHref : undefined} target="_blank" rel="noopener noreferrer" onClick={event => { if (!valid) event.preventDefault(); }}>ORDER ON WHATSAPP</a>
+            <button type="button" className="product-details-order whatsapp-order" disabled={!valid} onClick={() => onBuy(product, size, quantity)}>BUY NOW</button>
             <button type="button" className="product-details-add" disabled={!valid} onClick={() => onAdd(product, size, quantity)}>ADD TO CART</button>
           </div>
         </section>
@@ -178,8 +161,90 @@ function ProductDetails({ product, onAdd, onBack }) {
   );
 }
 
-function CheckoutPage({ items, total, onBack }) {
-  const whatsappHref = whatsappOrderHref(items);
+function CheckoutPage({ items, total, onBack, onOrderPlaced }) {
+  const [copyStatus, setCopyStatus] = useState('');
+  const [submitStatus, setSubmitStatus] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [differentBillingAddress, setDifferentBillingAddress] = useState(false);
+
+  async function copyPaymentNumber() {
+    try {
+      await navigator.clipboard.writeText(MOBILE_MONEY_USSD);
+      setCopyStatus('NUMBER COPIED');
+    } catch {
+      setCopyStatus(`COPY THIS CODE: ${MOBILE_MONEY_USSD}`);
+    }
+  }
+
+  async function placeOrder(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const customerName = String(formData.get('customerName') || '').trim();
+    const email = String(formData.get('email') || '').trim().toLowerCase();
+    const phone = String(formData.get('phone') || '').replace(/\D/g, '');
+    const address = String(formData.get('address') || '').trim();
+    const paymentReference = String(formData.get('paymentReference') || '').trim();
+    const message = String(formData.get('message') || '').trim();
+    const billingAddress = differentBillingAddress ? String(formData.get('billingAddress') || '').trim() : address;
+    const paymentScreenshot = formData.get('paymentScreenshot');
+
+    if (!customerName || !email || !phone || !address || !paymentReference || !billingAddress || !(paymentScreenshot instanceof File) || !paymentScreenshot.size) {
+      setSubmitStatus('Complete every checkout field before placing your order.');
+      return;
+    }
+    if (!paymentScreenshot.type.startsWith('image/')) {
+      setSubmitStatus('Upload a valid payment screenshot image.');
+      return;
+    }
+    if (paymentScreenshot.size > 3 * 1024 * 1024) {
+      setSubmitStatus('The payment screenshot must be 3 MB or smaller.');
+      return;
+    }
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      setSubmitStatus('Enter a valid email address.');
+      return;
+    }
+    if (!/^07\d{8}$/.test(phone)) {
+      setSubmitStatus('Enter a valid Rwandan phone number.');
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitStatus('Saving your order...');
+    try {
+      const paymentScreenshotData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('The payment screenshot could not be read.'));
+        reader.readAsDataURL(paymentScreenshot);
+      });
+      const response = await fetch(`${API}/checkout/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName,
+          email,
+          phone,
+          address,
+          billingAddress,
+          paymentReference,
+          paymentScreenshot: paymentScreenshotData,
+          message,
+          items,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Your order could not be placed.');
+      onOrderPlaced();
+      setSubmitStatus(data.notificationWarning || 'Order placed successfully.');
+      window.setTimeout(() => window.location.assign(data.url), data.notificationWarning ? 1800 : 500);
+    } catch (error) {
+      setSubmitStatus(error.message || 'Your order could not be placed.');
+      setSubmitting(false);
+    }
+  }
+
   return (
     <main className="checkout-page cart-checkout-page">
       <button type="button" className="product-page-back" onClick={onBack}>BACK TO STORE</button>
@@ -188,12 +253,38 @@ function CheckoutPage({ items, total, onBack }) {
         <h1>ORDER SUMMARY</h1>
         {items.length ? <div className="cart-checkout-list">
           {items.map((item, index) => <article className="cart-checkout-item" key={`${item.id}-${item.size || ''}-${index}`}>
-            <div><strong>{item.name}</strong>{item.size && <span>SIZE {item.size}</span>}<small>QUANTITY {item.qty} · {fmt(item.price)} EACH</small></div>
+            <div><strong>{item.name}</strong>{item.size && <span>SIZE {item.size}</span>}<small>QUANTITY {item.qty} · <b className="price-value">{fmt(item.price)}</b> EACH</small></div>
             <b>{fmt(item.price * item.qty)}</b>
           </article>)}
           <div className="cart-checkout-total"><span>TOTAL</span><strong>{fmt(total)}</strong></div>
-          <a className="cart-checkout-order" href={whatsappHref} target="_blank" rel="noopener noreferrer">ORDER ON WHATSAPP</a>
-          <p className="cart-checkout-note">Your item list and quantities will be included in the WhatsApp message.</p>
+          <div className="payment-panel">
+            <p className="payment-label">PAY WITH MTN MOBILE MONEY</p>
+            <div className="payment-recipient">
+              <span>RECEIVER</span>
+              <div className="payment-recipient-names">
+                <strong>{MOBILE_MONEY_NAMES[0]}</strong>
+                <strong>{MOBILE_MONEY_NAMES[1]}</strong>
+              </div>
+              <b>{MOBILE_MONEY_NUMBER}</b>
+              <button type="button" onClick={copyPaymentNumber}>COPY NUMBER</button>
+              <small aria-live="polite">{copyStatus}</small>
+            </div>
+            <p className="payment-instructions">Send <strong>{fmt(total)}</strong> to the number above, then complete the form below with your MTN payment reference.</p>
+          </div>
+          <form className="checkout-form" onSubmit={placeOrder}>
+            <label>SHIPPING METHOD<div className="shipping-method"><strong>STANDARD SHIPPING</strong><small>3 to 5 business days</small></div></label>
+            <label>FULL NAME<input name="customerName" type="text" autoComplete="name" placeholder="Enter your full name" required /></label>
+            <label>EMAIL<input name="email" type="email" autoComplete="email" placeholder="you@example.com" required /></label>
+            <label>PHONE NUMBER<input name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="Enter your phone number" required /></label>
+            <label>DELIVERY ADDRESS<textarea name="address" rows="3" autoComplete="street-address" placeholder="Enter your delivery address" required /></label>
+            <label className="checkout-checkbox"><input type="checkbox" checked={differentBillingAddress} onChange={event => setDifferentBillingAddress(event.target.checked)} /> USE A DIFFERENT BILLING ADDRESS</label>
+            {differentBillingAddress && <label>BILLING ADDRESS<textarea name="billingAddress" rows="3" autoComplete="billing street-address" placeholder="Enter your billing address" required /></label>}
+            <label>MTN PAYMENT REFERENCE<input name="paymentReference" type="text" autoComplete="off" placeholder="Enter your MTN transaction reference" required /></label>
+            <label>PAYMENT SCREENSHOT<input name="paymentScreenshot" type="file" accept="image/*" required /></label>
+            <label>MESSAGE<textarea name="message" rows="3" placeholder="Add a message for SLI-BENSHII (optional)" /></label>
+            <button className="cart-checkout-order" type="submit" disabled={submitting}>{submitting ? 'PLACING ORDER...' : 'CONFIRM PAYMENT & PLACE ORDER'}</button>
+            <p className="checkout-status" role="status">{submitStatus}</p>
+          </form>
         </div> : <div className="empty-state"><strong>YOUR CART IS EMPTY</strong><span>Add items before placing an order.</span></div>}
       </section>
     </main>
@@ -213,7 +304,7 @@ function Cart({ items, total, onClose, onCheckout, onSetSize }) {
         {items.length
           ? items.map(it => (
             <div className="cart-row" key={`${it.id}-${it.size || ''}`}>
-              <span>{it.name}{it.sizes?.length ? <select aria-label={`Choose size for ${it.name}`} value={it.size || ''} onChange={event => onSetSize(it.id, it.size || '', event.target.value)}><option value=''>SELECT SIZE</option>{it.sizes.map(size => <option key={size} value={size}>{size}</option>)}</select> : null}{it.size && <small>SIZE: {it.size}</small>}<small>{fmt(it.price)} x {it.qty}</small></span>
+              <span>PRODUCTS YOU ADDED{it.sizes?.length ? <select aria-label={`Choose size for ${it.name}`} value={it.size || ''} onChange={event => onSetSize(it.id, it.size || '', event.target.value)}><option value=''>SELECT SIZE</option>{it.sizes.map(size => <option key={size} value={size}>{size}</option>)}</select> : null}{it.size && <small>SIZE: {it.size}</small>}</span>
             </div>
           ))
           : <p className="empty">Your cart is empty.</p>}
@@ -576,6 +667,14 @@ export default function App() {
     setCartOpen(true);
   }
 
+  function buyNow(p, size = '', quantity = 1) {
+    setCart([{ ...p, size, qty: quantity }]);
+    setCartOpen(false);
+    setRoute({ kind: 'checkout' });
+    window.history.pushState({}, '', '/checkout');
+    window.scrollTo({ top: 0 });
+  }
+
   function setCartSize(id, previousSize, nextSize) {
     setCart(current => {
       const next = current.map(item => item.id === id && (item.size || '') === previousSize ? { ...item, size: nextSize } : item);
@@ -608,7 +707,7 @@ export default function App() {
 
 
   return (
-    <div className={`app ${dark ? 'dark' : 'light'}`}>
+    <div className={`app ${dark ? 'dark' : 'light'}${route.kind === 'product' ? ' product-route' : ''}`}>
       {!settings.siteOffline && (
         <video
           className={`site-background-video is-visible${scrolled ? ' is-blurred' : ''}`}
@@ -695,17 +794,17 @@ export default function App() {
       )}
 
       {/* LEAGUE */}
-      {route.kind === 'section' && tab === 'league' && !settings.siteOffline && <LeaguePage onAdd={addToCart} onBuy={openProduct} offline={settings.leagueOffline} />}
+      {route.kind === 'section' && tab === 'league' && !settings.siteOffline && <LeaguePage onAdd={addToCart} onBuy={buyNow} offline={settings.leagueOffline} />}
 
       {route.kind === 'product' && !settings.siteOffline && (() => {
         const product = products.find(item => String(item.id) === route.productId);
         if (!productsLoaded) return <main className="empty-state product-route-empty"><strong>LOADING ITEM</strong></main>;
         if (!product) return <main className="empty-state product-route-empty"><strong>PRODUCT NOT FOUND</strong><button type="button" onClick={() => navigate('store')}>BACK TO STORE</button></main>;
-        return <ProductDetails product={product} onAdd={addToCart} onBack={() => navigate('store')} />;
+        return <ProductDetails product={product} onAdd={addToCart} onBuy={buyNow} onBack={() => navigate('store')} />;
       })()}
 
 
-      {route.kind === 'checkout' && !settings.siteOffline && <CheckoutPage items={cart} total={cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0)} onBack={() => navigate('store')} />}
+      {route.kind === 'checkout' && !settings.siteOffline && <CheckoutPage items={cart} total={cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0)} onBack={() => navigate('store')} onOrderPlaced={() => setCart([])} />}
 
       {/* OFFLINE - WHOLE SITE */}
       {settings.siteOffline && (

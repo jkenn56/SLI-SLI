@@ -33,6 +33,9 @@ const state = {
   storage: { persistentCatalog: true, directUploads: false },
   products: [],
   league: [],
+  orders: [],
+  ordersLoaded: false,
+  orderNotificationPermission: 'Notification' in window ? Notification.permission : 'unsupported',
 };
 
 function msg(text, type = 'err') {
@@ -58,12 +61,14 @@ async function optimizeProductPhoto(file) {
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d');
-    context.fillStyle = '#f2f0eb';
-    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.68));
+    const preserveTransparency = file.type === 'image/png' || file.type === 'image/webp';
+    const outputType = preserveTransparency ? file.type : 'image/jpeg';
+    const extension = preserveTransparency ? (file.type === 'image/png' ? 'png' : 'webp') : 'jpg';
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, outputType, preserveTransparency ? 0.92 : 0.68));
     if (!blob) return file;
-    return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.jpg`, { type: 'image/jpeg' });
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.${extension}`, { type: outputType });
   } catch (error) {
     return file;
   } finally {
@@ -181,6 +186,8 @@ async function renderDashboard() {
     if (setr.ok) state.settings = await setr.json();
   } catch (_) {}
 
+  await loadOrders(false);
+  startOrderPolling();
   renderTab();
 }
 
@@ -253,7 +260,7 @@ function renderStoreTab(body) {
               : `<div class="product-row-thumb">NO IMG</div>`}
             <div class="product-row-info">
               <strong>${esc(p.name)}</strong>
-              <span>RWF ${Number(p.price).toLocaleString()}</span>
+              <span class="admin-price">RWF ${Number(p.price).toLocaleString()}</span>
               <div class="row-actions">
                 <button class="row-btn" data-edit="${p.id}">EDIT</button>
                 <button class="row-btn danger" data-delete="${p.id}">DELETE</button>
@@ -472,11 +479,135 @@ function renderLeagueTab(body) {
 async function renderOrdersTab(body) {
   body.innerHTML = '<p class="section-label">CUSTOMER ORDERS</p><div class="empty-state"><strong>LOADING ORDERS...</strong></div>';
   try {
-    const response = await fetch(`${API}/orders`, { headers: { Authorization: `Bearer ${state.token}` } });
-    const orders = await response.json();
-    if (!response.ok) throw new Error(orders.message || 'Could not load orders.');
-    body.innerHTML = `<p class="section-label">CUSTOMER ORDERS (${orders.length})</p>${orders.length ? `<div class="product-list">${orders.map(order => `<article class="product-row order-row"><div class="product-row-info"><strong>${esc(order.email || 'Customer')} | ${esc(order.status || 'placed')}</strong><span>${new Date(order.createdAt).toLocaleString()}</span>${(order.items || []).map(item => `<span>${esc(item.name)}${item.size ? ` | SIZE ${esc(item.size)}` : ''} | QTY ${Number(item.qty) || 1} | RWF ${Number(item.price).toLocaleString()}</span>`).join('')}<b>TOTAL RWF ${Number(order.total).toLocaleString()}</b></div></article>`).join('')}</div>` : '<div class="empty-state"><strong>NO ORDERS YET</strong><span>New customer orders will appear here.</span></div>'}`;
+    await loadOrders(false);
+    renderOrdersList(body, state.orders);
   } catch (error) { body.innerHTML = `<div class="empty-state"><strong>ORDERS COULD NOT LOAD</strong><span>${esc(error.message)}</span></div>`; }
+}
+
+async function loadOrders(announce) {
+  const response = await fetch(`${API}/orders`, { headers: { Authorization: `Bearer ${state.token}` } });
+  const orders = await response.json();
+  if (!response.ok) throw new Error(orders.message || 'Could not load orders.');
+  const hadLoadedOrders = state.ordersLoaded;
+  const previousLatest = state.orders[0]?.id;
+  state.orders = Array.isArray(orders) ? orders : [];
+  state.ordersLoaded = true;
+  if (announce && hadLoadedOrders && state.orders[0]?.id !== previousLatest && state.orderNotificationPermission === 'granted') {
+    const order = state.orders[0];
+    const notification = new Notification('New SLI-BENSHII order', {
+      body: `${order.customerName || order.email} • RWF ${Number(order.total).toLocaleString()}`,
+      tag: order.id,
+      icon: '/logo.png',
+    });
+    notification.onclick = () => {
+      window.focus();
+      state.tab = 'orders';
+      document.querySelectorAll('[data-tab]').forEach(button => button.classList.toggle('active', button.dataset.tab === 'orders'));
+      renderOrdersTab(document.getElementById('tab-body'));
+    };
+  }
+  return state.orders;
+}
+
+async function refreshOrders(body) {
+  const refreshButton = body.querySelector('[data-refresh-orders]');
+  if (refreshButton) refreshButton.disabled = true;
+  try {
+    await loadOrders(false);
+    renderOrdersList(body, state.orders);
+  } catch (error) {
+    msg(error.message);
+  } finally {
+    if (refreshButton) refreshButton.disabled = false;
+  }
+}
+
+async function deleteOrder(orderId) {
+  if (!confirm('Delete this completed order? This cannot be undone.')) return;
+  try {
+    const response = await fetch(`${API}/orders/${encodeURIComponent(orderId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${state.token}` },
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || 'Could not delete order.');
+    state.orders = state.orders.filter(order => order.id !== orderId);
+    renderOrdersList(document.getElementById('tab-body'), state.orders);
+  } catch (error) {
+    msg(error.message);
+  }
+}
+
+function startOrderPolling() {
+  window.setInterval(async () => {
+    try {
+      await loadOrders(true);
+      if (state.tab === 'orders') renderOrdersList(document.getElementById('tab-body'), state.orders);
+    } catch (error) {
+      console.error('Could not refresh customer orders:', error.message);
+    }
+  }, 15000);
+}
+
+async function enableOrderNotifications() {
+  if (!('Notification' in window)) {
+    msg('Device notifications are not supported by this browser.');
+    return;
+  }
+  state.orderNotificationPermission = Notification.permission;
+  if (state.orderNotificationPermission === 'denied') {
+    msg('Notifications are blocked in this browser. Open the site controls beside the address, set Notifications to Allow, then reload this page.', 'err');
+    return;
+  }
+  state.orderNotificationPermission = await Notification.requestPermission();
+  localStorage.setItem('sliOrderNotificationsEnabled', state.orderNotificationPermission === 'granted' ? 'true' : 'false');
+  if (state.tab === 'orders') renderOrdersTab(document.getElementById('tab-body'));
+  msg(state.orderNotificationPermission === 'granted' ? 'Order notifications enabled.' : 'Notification permission was not granted.', state.orderNotificationPermission === 'granted' ? 'ok' : 'err');
+}
+
+function renderOrdersList(body, orders) {
+  state.orderNotificationPermission = 'Notification' in window ? Notification.permission : 'unsupported';
+  const permissionLabel = state.orderNotificationPermission === 'granted'
+    ? 'DEVICE NOTIFICATIONS ON'
+    : state.orderNotificationPermission === 'denied'
+      ? 'NOTIFICATIONS BLOCKED — RECHECK'
+      : 'ENABLE DEVICE NOTIFICATIONS';
+  body.innerHTML = `
+    <div class="order-toolbar">
+      <p class="section-label">CUSTOMER ORDERS (${orders.length})</p>
+      <div class="order-toolbar-actions">
+        <button class="btn-primary" data-refresh-orders>REFRESH ORDERS</button>
+        <button class="btn-primary" data-enable-order-alerts ${state.orderNotificationPermission === 'granted' ? 'disabled' : ''}>${permissionLabel}</button>
+      </div>
+    </div>
+    ${state.orderNotificationPermission === 'denied' ? '<p class="notification-help">Notifications are blocked by this browser. Click the lock/site-controls icon beside the address, set Notifications to Allow, then reload this admin page.</p>' : ''}
+    ${orders.length ? `<div class="product-list">${orders.map(order => `<article class="product-row order-row">
+      <div class="product-row-info">
+        <div class="order-card-heading">
+          <strong>${esc(order.customerName || order.email || 'Customer')}</strong>
+          <span>${esc(order.status || 'payment pending')}</span>
+        </div>
+        <span class="order-date">${new Date(order.createdAt).toLocaleString()}</span>
+        <div class="order-detail-grid">
+          <section><b>CONTACT</b><span>${esc(order.email || '')}</span><span>${esc(order.phone || '')}</span></section>
+          <section><b>SHIPPING</b><span>${esc(order.address || '')}</span></section>
+          <section><b>BILLING</b><span>${esc(order.billingAddress || order.address || '')}</span></section>
+          <section><b>PAYMENT</b><span>MTN REFERENCE: ${esc(order.paymentReference || 'Not provided')}</span></section>
+          ${order.message ? `<section class="order-message"><b>CUSTOMER MESSAGE</b><span>${esc(order.message)}</span></section>` : ''}
+        </div>
+        <section class="order-items">
+          <b>ORDER ITEMS</b>
+          ${(order.items || []).map(item => `<div><span>${esc(item.name)}${item.size ? ` • SIZE ${esc(item.size)}` : ''}</span><span>QTY ${Number(item.qty) || 1}</span><strong class="admin-price">RWF ${Number(item.price).toLocaleString()} EACH</strong></div>`).join('')}
+          <div class="order-total-row"><span>TOTAL</span><strong class="admin-price">RWF ${Number(order.total).toLocaleString()}</strong></div>
+        </section>
+        ${order.paymentScreenshot ? `<section class="order-proof"><b>PAYMENT SCREENSHOT</b><a href="data:${esc(order.paymentScreenshotMime || 'image/jpeg')};base64,${esc(order.paymentScreenshot)}" target="_blank" rel="noopener noreferrer"><img src="data:${esc(order.paymentScreenshotMime || 'image/jpeg')};base64,${esc(order.paymentScreenshot)}" alt="Payment screenshot for ${esc(order.customerName || 'customer')}" /></a><a class="order-payment-proof" href="data:${esc(order.paymentScreenshotMime || 'image/jpeg')};base64,${esc(order.paymentScreenshot)}" target="_blank" rel="noopener noreferrer">OPEN FULL-SIZE SCREENSHOT</a></section>` : '<section class="order-proof"><b>PAYMENT SCREENSHOT</b><span>Not provided</span></section>'}
+        <button class="delete-order-button" data-delete-order="${esc(order.id)}">DELETE COMPLETED ORDER</button>
+      </div>
+    </article>`).join('')}</div>` : '<div class="empty-state"><strong>NO ORDERS YET</strong><span>New customer orders will appear here.</span></div>'}
+    <span data-msg aria-live="polite"></span>`;
+  body.querySelector('[data-enable-order-alerts]')?.addEventListener('click', enableOrderNotifications);
+  body.querySelector('[data-refresh-orders]')?.addEventListener('click', () => refreshOrders(body));
+  body.querySelectorAll('[data-delete-order]').forEach(button => button.addEventListener('click', () => deleteOrder(button.dataset.deleteOrder)));
 }
 
 function renderSettingsTab(body) {

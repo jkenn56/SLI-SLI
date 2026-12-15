@@ -173,6 +173,98 @@ function writeSubscribers() {
 
 reopeningSubscribers = readSubscribers();
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[character]));
+}
+
+function orderItemsText(order) {
+  return order.items.map(item => `- ${item.name}${item.size ? ` | Size: ${item.size}` : ''} | Qty: ${item.qty} | RWF ${Number(item.price).toLocaleString()} each`).join('\n');
+}
+
+function orderEmailHtml(order, recipient) {
+  const rows = order.items.map(item => `
+    <tr>
+      <td>${escapeHtml(item.name)}${item.size ? `<br/><small>Size: ${escapeHtml(item.size)}</small>` : ''}</td>
+      <td>${Number(item.qty)}</td>
+      <td style="color:#FF3E3E;font-weight:bold">RWF ${Number(item.price).toLocaleString()}</td>
+      <td style="color:#FF3E3E;font-weight:bold">RWF ${Number(item.price * item.qty).toLocaleString()}</td>
+    </tr>`).join('');
+  return `<!doctype html>
+<html><body style="margin:0;background:#FFFFFF;color:#11171D;font-family:Arial,sans-serif">
+  <div style="max-width:620px;margin:0 auto;padding:28px 18px">
+    <div style="border:1px solid #D6D3CA;border-radius:8px;overflow:hidden">
+      <div style="padding:22px;background:#080808;color:#FFFFFF">
+        <strong style="letter-spacing:.18em">SLI-BENSHII</strong>
+        <h1 style="margin:14px 0 0;font-size:24px;letter-spacing:.08em">${recipient === 'admin' ? 'NEW ORDER RECEIVED' : 'ORDER CONFIRMED'}</h1>
+      </div>
+      <div style="padding:22px">
+        <p style="margin:0 0 18px;color:#606060;font-size:13px">Order <strong style="color:#FF3E3E">${escapeHtml(order.id)}</strong></p>
+        <table style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead><tr><th style="padding:10px;border-bottom:2px solid #FF3E3E;text-align:left">ITEM</th><th style="padding:10px;border-bottom:2px solid #FF3E3E">QTY</th><th style="padding:10px;border-bottom:2px solid #FF3E3E;text-align:right">PRICE</th><th style="padding:10px;border-bottom:2px solid #FF3E3E;text-align:right">TOTAL</th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr><td colspan="3" style="padding:14px 10px;border-top:1px solid #D6D3CA;font-weight:bold">TOTAL</td><td style="padding:14px 10px;border-top:1px solid #D6D3CA;text-align:right;font-weight:bold;color:#FF3E3E">RWF ${Number(order.total).toLocaleString()}</td></tr></tfoot>
+        </table>
+        <div style="margin-top:22px;padding:16px;border:1px solid #D6D3CA;background:#FFFFFF">
+          <strong style="display:block;margin-bottom:10px;color:#FF3E3E;letter-spacing:.08em">CUSTOMER DETAILS</strong>
+          <p style="margin:5px 0;font-size:13px"><strong>Name:</strong> ${escapeHtml(order.customerName)}</p>
+          <p style="margin:5px 0;font-size:13px"><strong>Email:</strong> ${escapeHtml(order.email)}</p>
+          <p style="margin:5px 0;font-size:13px"><strong>Phone:</strong> ${escapeHtml(order.phone)}</p>
+          <p style="margin:5px 0;font-size:13px"><strong>Shipping address:</strong> ${escapeHtml(order.address)}</p>
+          <p style="margin:5px 0;font-size:13px"><strong>Billing address:</strong> ${escapeHtml(order.billingAddress)}</p>
+          <p style="margin:5px 0;font-size:13px"><strong>MTN reference:</strong> ${escapeHtml(order.paymentReference)}</p>
+          ${order.message ? `<p style="margin:5px 0;font-size:13px"><strong>Message:</strong> ${escapeHtml(order.message)}</p>` : ''}
+        </div>
+        ${recipient === 'admin' && order.paymentScreenshot ? `<div style="margin-top:22px;padding:16px;border:1px solid #D6D3CA;background:#FFFFFF"><strong style="display:block;margin-bottom:10px;color:#FF3E3E;letter-spacing:.08em">PAYMENT SCREENSHOT</strong><img src="cid:payment-screenshot" alt="Payment screenshot" style="display:block;max-width:100%;max-height:420px;object-fit:contain;border:1px solid #D6D3CA"/></div>` : ''}
+      </div>
+    </div>
+  </div>
+</body></html>`;
+}
+
+async function notifyOrderContacts(order) {
+  if (!mailer || !ADMIN_EMAIL) return 'Order placed, but email notifications are not configured.';
+  const failures = [];
+  const messages = [
+    {
+      to: ADMIN_EMAIL,
+      subject: `NEW ORDER ${order.id} - RWF ${Number(order.total).toLocaleString()}`,
+      text: `New SLI-BENSHII order ${order.id}\n\n${orderItemsText(order)}\n\nTotal: RWF ${Number(order.total).toLocaleString()}\nCustomer: ${order.customerName}\nEmail: ${order.email}\nPhone: ${order.phone}\nShipping address: ${order.address}\nBilling address: ${order.billingAddress}\nMTN reference: ${order.paymentReference}${order.message ? `\nMessage: ${order.message}` : ''}`,
+      recipient: 'admin',
+    },
+    {
+      to: order.email,
+      subject: `SLI-BENSHII order ${order.id} confirmed`,
+      text: `Thank you, ${order.customerName}. Your order has been received.\n\n${orderItemsText(order)}\n\nTotal: RWF ${Number(order.total).toLocaleString()}\nShipping address: ${order.address}\nBilling address: ${order.billingAddress}\nMTN reference: ${order.paymentReference}${order.message ? `\nMessage: ${order.message}` : ''}\nWe will contact you about delivery.`,
+      recipient: 'customer',
+    },
+  ];
+  for (const message of messages) {
+    try {
+      await mailer.sendMail({
+        from: smtpFrom,
+        to: message.to,
+        subject: message.subject,
+        text: message.text,
+        html: orderEmailHtml(order, message.recipient),
+        ...(message.recipient === 'admin' && order.paymentScreenshot
+          ? { attachments: [{ filename: `payment-${order.id}.${order.paymentScreenshotMime === 'image/png' ? 'png' : order.paymentScreenshotMime === 'image/webp' ? 'webp' : 'jpg'}`, content: Buffer.from(order.paymentScreenshot, 'base64'), cid: 'payment-screenshot' }] }
+          : {}),
+      });
+    } catch (error) {
+      failures.push(message.recipient);
+      console.error(`Could not send ${message.recipient} order email:`, error.code || error.name || 'unknown error');
+    }
+  }
+  if (failures.length) return `Order placed, but the ${failures.join(' and ')} email notification could not be sent.`;
+  return '';
+}
+
 async function notifyReopeningSubscribers() {
   const pending = [];
   for (const email of reopeningSubscribers) {
@@ -599,11 +691,40 @@ function findCartItem(id) {
   return null;
 }
 
-app.post('/api/checkout/session', (req, res) => {
-  const { email = '', items = [] } = req.body || {};
+app.post('/api/checkout/session', async (req, res) => {
+  const {
+    customerName = '',
+    email = '',
+    phone = '',
+    address = '',
+    billingAddress = '',
+    paymentReference = '',
+    paymentScreenshot = '',
+    message = '',
+    items = [],
+  } = req.body || {};
 
-  if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+  const normalizedCustomerName = String(customerName).trim();
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const normalizedPhone = String(phone).replace(/\D/g, '');
+  const normalizedAddress = String(address).trim();
+  const normalizedBillingAddress = String(billingAddress).trim() || normalizedAddress;
+  const normalizedPaymentReference = String(paymentReference).trim();
+  const screenshotMatch = String(paymentScreenshot).match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/i);
+  const normalizedMessage = String(message).trim();
+
+  if (!normalizedCustomerName || !normalizedEmail || !normalizedPhone || !normalizedAddress || !normalizedBillingAddress || !normalizedPaymentReference || !screenshotMatch) {
+    return res.status(400).json({ message: 'Complete every checkout field.' });
+  }
+  const paymentScreenshotBuffer = Buffer.from(screenshotMatch[2], 'base64');
+  if (!paymentScreenshotBuffer.length || paymentScreenshotBuffer.length > 3 * 1024 * 1024) {
+    return res.status(400).json({ message: 'The payment screenshot must be 3 MB or smaller.' });
+  }
+  if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
     return res.status(400).json({ message: 'A valid email is required.' });
+  }
+  if (!/^07\d{8}$/.test(normalizedPhone)) {
+    return res.status(400).json({ message: 'Enter a valid Rwandan phone number.' });
   }
   if (!Array.isArray(items) || !items.length) {
     return res.status(400).json({ message: 'Your cart is empty.' });
@@ -628,10 +749,18 @@ app.post('/api/checkout/session', (req, res) => {
   const total = lineItems.reduce((s, l) => s + l.price * l.qty, 0);
   const order = {
     id: `order-${Date.now()}`,
-    email,
+    customerName: normalizedCustomerName,
+    email: normalizedEmail,
+    phone: normalizedPhone,
+    address: normalizedAddress,
+    billingAddress: normalizedBillingAddress,
+    paymentReference: normalizedPaymentReference,
+    paymentScreenshot: paymentScreenshotBuffer.toString('base64'),
+    paymentScreenshotMime: screenshotMatch[1].toLowerCase(),
+    message: normalizedMessage,
     items: lineItems,
     total,
-    status: 'placed',
+    status: 'payment pending',
     createdAt: new Date().toISOString(),
   };
 
@@ -641,7 +770,15 @@ app.post('/api/checkout/session', (req, res) => {
   }
 
   orders.unshift(order);
-  return commitData(res, { url: `/checkout/success?order=${order.id}`, order });
+  try {
+    await writeData();
+    const notificationWarning = await notifyOrderContacts(order);
+    return res.status(201).json({ url: `/checkout/success?order=${order.id}`, order, notificationWarning });
+  } catch (error) {
+    await readData();
+    console.error('Could not save order:', error.message);
+    return res.status(500).json({ message: 'Your order could not be saved. Please try again.' });
+  }
 });
 
 app.get('/api/orders', requireAdmin, (req, res) => {
@@ -666,19 +803,20 @@ app.get('/checkout/success', (req, res) => {
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>ORDER CONFIRMED | SLI-BENSHII</title>
 <style>
-  :root{font-family:'JetBrains Mono',monospace,'Courier New';color:#f2f0eb;background:#080808}
-  body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 0%,#ff2b4d22,transparent 57%)}
-  .card{max-width:520px;width:calc(100% - 40px);padding:48px 32px;text-align:center;border:1px solid #2d2d2a}
-  h1{font-size:11px;letter-spacing:.3em;color:#92928d}
+  @font-face{font-family:'Veteran Typewriter';src:url('/assets/veteran-typewriter.ttf') format('truetype');font-style:normal;font-weight:400;font-display:swap}
+  :root{font-family:'Veteran Typewriter',monospace;color:#f2f0eb;background:#080808}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 0%,#FF3E3E22,transparent 57%)}
+  .card{max-width:520px;width:calc(100% - 40px);padding:48px 32px;text-align:center;border:1px solid #303030;background:#080808}
+  h1{font-size:11px;letter-spacing:.3em;color:#a0a0a0}
   h2{font-size:22px;letter-spacing:.08em;margin:14px 0}
-  h2 span{color:#ff2b4d}
-  .order-id{font-size:10px;color:#92928d;letter-spacing:.14em;word-break:break-all}
+  h2 span{color:#FF3E3E}
+  .order-id{font-size:10px;color:#a0a0a0;letter-spacing:.14em;word-break:break-all}
   table{width:100%;border-collapse:collapse;margin:26px 0;font-size:11px}
-  td,th{padding:10px 8px;border-bottom:1px solid #2d2d2a;text-align:left}
-  th{color:#92928d;font-size:9px;letter-spacing:.14em;font-weight:400}
-  .total td{font-size:13px;font-weight:700;border-bottom:0;border-top:2px solid #2d2d2a}
-  .ok{display:inline-block;margin-top:8px;padding:13px 28px;background:#ff2b4d;color:#fff;text-decoration:none;font-size:10px;letter-spacing:.18em}
-  p.note{color:#92928d;font-size:10px;line-height:1.8}
+  td,th{padding:10px 8px;border-bottom:1px solid #303030;text-align:left}
+  th{color:#a0a0a0;font-size:9px;letter-spacing:.14em;font-weight:400}
+  .total td{font-size:13px;font-weight:700;border-bottom:0;border-top:2px solid #FF3E3E;color:#FF3E3E}
+  .ok{display:inline-block;margin-top:8px;padding:13px 28px;background:#FF3E3E;color:#FFFFFF;text-decoration:none;font-size:10px;letter-spacing:.18em}
+  p.note{color:#a0a0a0;font-size:10px;line-height:1.8}
 </style>
 </head>
 <body>
@@ -691,7 +829,7 @@ app.get('/checkout/success', (req, res) => {
       ${order.items.map(i => `<tr><td>${i.name}${i.size ? ` (${i.size})` : ''}</td><td>RWF ${Number(i.price).toLocaleString()}</td><td>${i.qty}</td><td>RWF ${(i.price * i.qty).toLocaleString()}</td></tr>`).join('')}
       <tr class="total"><td colspan="3">TOTAL</td><td>RWF ${Number(order.total).toLocaleString()}</td></tr>
     </table>
-    <p class="note">A confirmation was sent to <b>${order.email}</b>.<br/>We'll be in touch about shipping.</p>
+    <p class="note">Your order was received for <b>${escapeHtml(order.email)}</b>.<br/>We'll be in touch about shipping.</p>
     <a class="ok" href="${FRONTEND_URL}">BACK TO STORE</a>
   </div>
 </body>

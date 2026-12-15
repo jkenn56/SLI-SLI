@@ -41,18 +41,18 @@
   }
 
   .app.light {
-    --bg: #f4f2ec !important;
-    --panel: #f0eee7 !important;
+    --bg: #FFFFFF !important;
+    --panel: #FFFFFF !important;
     --line: #d6d3ca !important;
   }
 
   .app.light .nav,
   .app.light .nav.is-scrolled {
-    background: rgba(244, 242, 236, .94) !important;
+    background: rgba(255, 255, 255, .94) !important;
   }
 
   .app.light .section#store-grid {
-    background: rgba(244, 242, 236, .72) !important;
+    background: rgba(255, 255, 255, .72) !important;
   }
 }
 
@@ -66,9 +66,11 @@
 
 body:has(.app.light),
 #root:has(.app.light) {
-  background: #f4f2ec !important;
+  background: #FFFFFF !important;
 }
 
 .app.light .product-image {
-  background: var(--panel) !important;
+  background: rgba(255, 255, 255, .28) !important;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }

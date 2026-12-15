@@ -1043,8 +1043,8 @@ button, a, input { -webkit-tap-highlight-color: transparent; }
 
 #root .app.light .nav.is-scrolled {
   background: rgba(247, 247, 244, .64);
-  backdrop-filter: blur(28px) saturate(155%);
   -webkit-backdrop-filter: blur(28px) saturate(155%);
+  backdrop-filter: blur(28px) saturate(155%);
 }
 
 #root .app .nav .nav-menu {
@@ -1200,9 +1200,21 @@ button, a, input { -webkit-tap-highlight-color: transparent; }
   margin: -76px auto 0;
   padding: 0 14px 48px;
   background: color-mix(in srgb, var(--bg) 42%, transparent);
-  backdrop-filter: blur(18px) saturate(125%);
   -webkit-backdrop-filter: blur(18px) saturate(125%);
+  backdrop-filter: blur(18px) saturate(125%);
   transition: background-color .3s ease;
+}
+
+/* Light mode: no frosted blur until the page is scrolled. */
+#root .app.light #store-grid {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: background-color .3s ease, backdrop-filter .3s ease, -webkit-backdrop-filter .3s ease;
+}
+
+#root .app.light:has(.nav.is-scrolled) #store-grid {
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  backdrop-filter: blur(18px) saturate(125%);
 }
 
 #root .app #store-grid .product-grid {
@@ -1519,12 +1531,16 @@ body:has(.app.light),
   border-radius: 6px !important;
 }
 
-#root .app.light .nav,
-#root .app.light .nav.is-scrolled {
+#root .app.light .nav {
   border-color: rgba(13, 26, 45, .2) !important;
   background: rgba(255, 255, 255, .92) !important;
-  backdrop-filter: blur(40px) saturate(165%);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+#root .app.light .nav.is-scrolled {
   -webkit-backdrop-filter: blur(40px) saturate(165%);
+  backdrop-filter: blur(40px) saturate(165%);
 }
 
 #root .app .community {
@@ -1645,10 +1661,18 @@ body:has(.app.light),
     inset: auto;
     top: 50%;
     left: 50%;
-    width: 94vw;
-    height: 68svh;
-    max-height: 520px;
+    width: 76vw;
+    height: 54svh;
+    max-height: 420px;
     transform: translate(-50%, -50%);
     object-fit: contain;
+  }
+}
+
+@media (max-width: 480px) {
+  #root .app .app-background-video {
+    width: 66vw;
+    height: 46svh;
+    max-height: 340px;
   }
 }

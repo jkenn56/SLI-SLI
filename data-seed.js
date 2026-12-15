@@ -1,15 +1,6 @@
 export default {
   "products": [
     {
-      "id": "product-1791492373603",
-      "name": "PRPRTY OF WVT",
-      "price": 1,
-      "stock": 0,
-      "tag": "DROP",
-      "photoUrl": "",
-      "sourceName": "PRPRTY OF WVT.jpg.jpeg"
-    },
-    {
       "id": "product-1791492373569",
       "name": "Photo 9",
       "price": 1,

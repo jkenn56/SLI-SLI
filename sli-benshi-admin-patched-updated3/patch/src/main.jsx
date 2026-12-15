@@ -413,7 +413,7 @@ export default function App() {
   const [dark, setDark] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [bgVisible, setBgVisible] = useState(false);
+  const [navBlurOff, setNavBlurOff] = useState(true);
   const [settings, setSettings] = useState({
     siteOffline: false,
     storeOffline: false,
@@ -424,14 +424,13 @@ export default function App() {
   const navRef = useRef(null);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 40);
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
-
-  useEffect(() => {
-    const onScroll = () => setBgVisible(window.scrollY > 50);
-    onScroll();
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      setScrolled(y > 40);
+      setNavBlurOff(y <= lastY);
+      lastY = y;
+    };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
@@ -490,7 +489,7 @@ export default function App() {
     <div className={`app ${dark ? 'dark' : 'light'}`}>
       {!settings.siteOffline && (
         <video
-          className={`site-background-video${bgVisible ? ' is-visible' : ''}`}
+          className={`site-background-video is-visible${scrolled ? ' is-blurred' : ''}`}
           key={dark ? 'dark-background' : 'light-background'}
           src={dark ? '/sli-navy-wide.mp4' : '/sli-white-wide.mp4'}
           autoPlay
@@ -505,7 +504,7 @@ export default function App() {
       {intro && <Intro onDone={() => setIntro(false)} />}
 
       {/* NAV */}
-      <header ref={navRef} className={`nav${scrolled ? ' is-scrolled' : ''}`}>
+      <header ref={navRef} className={`nav${scrolled ? ' is-scrolled' : ''}${navBlurOff ? ' is-blur-off' : ''}`}>
         <button className="brand" onClick={() => navigate('store')} aria-label="SLI-BENSHII home">
           <img src="/logo.png" alt="SLI-BENSHII" className="brand-logo" />
         </button>
