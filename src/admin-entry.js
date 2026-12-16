@@ -247,6 +247,7 @@ function renderStoreTab(body) {
         <div class="field"><label>FOUR PRODUCT PHOTOS ${editing ? '(SELECT ALL 4 TO REPLACE)' : '(SELECT ALL 4)'}</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
         <div class="field"><label>PRICE (RWF)</label><input name="price" type="number" min="1" value="${editing ? editing.price : ''}" required/></div>
+        <div class="field"><label for="product-stock">QUANTITY IN STOCK</label><input id="product-stock" name="stock" type="number" min="0" step="1" value="${editing?.stock ?? ''}" required/><label class="stock-toggle"><input id="product-sold-out" type="checkbox" ${editing?.stock === 0 ? 'checked' : ''}/><span>MARK AS SOLD OUT</span></label><span class="size-availability-help">Orders reduce stock automatically. Check to sell out now; uncheck and enter a positive quantity to make it available again.</span></div>
         <div class="field"><label>AVAILABLE SIZES</label><span class="size-availability-help">Choose the sizes in stock. These are saved with the product and shown to customers; unavailable clothing sizes appear crossed out.</span><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="size-preset-row"><button type="button" class="row-btn" id="set-sm-sizes">SET SMALL + MEDIUM</button></div><div class="custom-size-row"><input id="custom-size-input" type="text" maxlength="32" placeholder="Custom size"/><button type="button" class="row-btn" id="add-custom-size">ADD SIZE</button></div><div class="admin-custom-sizes" id="custom-size-tags"></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
         <button class="btn-primary" type="submit">${editing ? 'SAVE CHANGES' : 'PUBLISH TO STORE'}</button>
         <span data-msg aria-live="polite"></span>
@@ -257,6 +258,8 @@ function renderStoreTab(body) {
       <div class="product-list" data-list="product">
         ${state.products.map(p => {
           const photos = (Array.isArray(p.photos) && p.photos.length ? p.photos : [p.photoUrl].filter(Boolean)).slice(0, 4);
+          const trackedStock = Number.isSafeInteger(p.stock) && p.stock >= 0;
+          const stockLabel = trackedStock ? (p.stock === 0 ? 'SOLD OUT' : `IN STOCK: ${p.stock}`) : 'STOCK NOT TRACKED';
           return `
           <div class="product-row">
             ${photos.length
@@ -265,6 +268,7 @@ function renderStoreTab(body) {
             <div class="product-row-info">
               <strong>${esc(p.name)}</strong>
               <span class="admin-price">RWF ${Number(p.price).toLocaleString()}</span>
+              <span class="product-stock-summary${p.stock === 0 ? ' is-sold-out' : ''}">${stockLabel}</span>
               <span class="product-size-summary">AVAILABLE SIZES: ${Array.isArray(p.sizes) && p.sizes.length ? p.sizes.map(esc).join(', ') : 'NONE SET'}</span>
               <div class="row-actions">
                 <button class="row-btn" data-edit="${p.id}">EDIT</button>
@@ -280,6 +284,15 @@ function renderStoreTab(body) {
       </div>`}`;
 
   const sizeInput = document.getElementById('product-sizes');
+  const stockInput = document.getElementById('product-stock');
+  const soldOutInput = document.getElementById('product-sold-out');
+  soldOutInput.addEventListener('change', () => {
+    if (soldOutInput.checked) stockInput.value = '0';
+    else if (stockInput.value === '0') stockInput.value = '';
+  });
+  stockInput.addEventListener('input', () => {
+    soldOutInput.checked = stockInput.value === '0';
+  });
   const customSizes = new Set((editing?.sizes || []).filter(size => !['XS','S','M','L','XL','XXL','One size'].includes(size)));
   const refreshSizes = () => {
     const selected = [...document.querySelectorAll('[name="size-choice"]:checked')].map(input => input.value);
@@ -338,6 +351,7 @@ function renderStoreTab(body) {
         body = JSON.stringify({
           name: form.elements.name.value.trim(),
           price: form.elements.price.value,
+          stock: form.elements.stock.value,
           sizes: form.elements.sizes.value,
           tag: form.elements.tag?.value || '',
           photoUrls,
@@ -518,19 +532,6 @@ async function loadOrders(announce) {
   return state.orders;
 }
 
-async function refreshOrders(body) {
-  const refreshButton = body.querySelector('[data-refresh-orders]');
-  if (refreshButton) refreshButton.disabled = true;
-  try {
-    await loadOrders(false);
-    renderOrdersList(body, state.orders);
-  } catch (error) {
-    msg(error.message);
-  } finally {
-    if (refreshButton) refreshButton.disabled = false;
-  }
-}
-
 async function deleteOrder(orderId) {
   if (!confirm('Delete this completed order? This cannot be undone.')) return;
   try {
@@ -585,7 +586,6 @@ function renderOrdersList(body, orders) {
     <div class="order-toolbar">
       <p class="section-label">CUSTOMER ORDERS (${orders.length})</p>
       <div class="order-toolbar-actions">
-        <button class="btn-primary" data-refresh-orders>REFRESH ORDERS</button>
         <button class="btn-primary" data-enable-order-alerts ${state.orderNotificationPermission === 'granted' ? 'disabled' : ''}>${permissionLabel}</button>
       </div>
     </div>
@@ -615,7 +615,6 @@ function renderOrdersList(body, orders) {
     </article>`).join('')}</div>` : '<div class="empty-state"><strong>NO ORDERS YET</strong><span>New customer orders will appear here.</span></div>'}
     <span data-msg aria-live="polite"></span>`;
   body.querySelector('[data-enable-order-alerts]')?.addEventListener('click', enableOrderNotifications);
-  body.querySelector('[data-refresh-orders]')?.addEventListener('click', () => refreshOrders(body));
   body.querySelectorAll('[data-delete-order]').forEach(button => button.addEventListener('click', () => deleteOrder(button.dataset.deleteOrder)));
 }
 

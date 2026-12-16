@@ -93,18 +93,20 @@ function Intro({ onDone }) {
 /* â”€â”€â”€ PRODUCT CARD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 function ProductCard({ product, onAdd, onOpen }) {
   const cover = product.photos?.[0] || product.photoUrl;
+  const soldOut = Number.isSafeInteger(product.stock) && product.stock === 0;
   return (
     <article className="product-card product-card-clickable" role="link" tabIndex={0} onClick={() => onOpen(product)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(product); } }}>
-      <div className="product-image">
+      <div className={`product-image${soldOut ? ' is-sold-out' : ''}`}>
         {cover
           ? <img src={mediaUrl(cover)} alt={product.name} />
           : null}
+        {soldOut && <div className="sold-out-stamp" role="img" aria-label="Sold out"><span aria-hidden="true">SOLD OUT</span></div>}
       </div>
       <div className="product-info">
         <h3>{product.name}</h3>
         <strong>{fmt(product.price)}</strong>
         <div className="product-actions">
-          <button className="solid" onClick={event => { event.stopPropagation(); onAdd(product); }}>ADD TO CART</button>
+          <button className="solid" disabled={soldOut} onClick={event => { event.stopPropagation(); onAdd(product); }}>{soldOut ? 'SOLD OUT' : 'ADD TO CART'}</button>
         </div>
       </div>
     </article>
@@ -119,6 +121,9 @@ function ProductDetails({ product, onAdd, onBuy, onBack }) {
   const sizeOptions = sizes.some(option => standardSizes.includes(option)) || isGarment
     ? [...standardSizes, ...sizes.filter(option => !standardSizes.includes(option))]
     : sizes;
+  const hasTrackedStock = Number.isSafeInteger(product.stock) && product.stock >= 0;
+  const soldOut = hasTrackedStock && product.stock === 0;
+  const maxQuantity = hasTrackedStock ? Math.min(99, product.stock) : 99;
   const [activePhoto, setActivePhoto] = useState(0);
   const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [size, setSize] = useState('');
@@ -142,24 +147,28 @@ function ProductDetails({ product, onAdd, onBuy, onBack }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [photoViewerOpen, photos.length]);
   const needsSize = sizeOptions.length > 0;
-  const valid = !needsSize || sizes.includes(size);
+  const valid = (!needsSize || sizes.includes(size)) && !soldOut;
   return (
     <main className="product-page">
       <button type="button" className="product-page-back" onClick={onBack}>BACK TO STORE</button>
       <div className="product-glass-shell product-details-shell">
         <section className="product-details" aria-label={`${product.name} details`}>
           <div className="product-details-gallery product-glass-card">
-            <div className="product-details-main-image">{photos.length ? <button type="button" className="product-image-zoom" onClick={() => setPhotoViewerOpen(true)} aria-label={`Enlarge ${product.name} photo ${activePhoto + 1}`}><img src={mediaUrl(photos[activePhoto])} alt={`${product.name} view ${activePhoto + 1}`} /><span className="product-image-zoom-hint">CLICK TO ENLARGE</span></button> : <span>NO PRODUCT PHOTOS</span>}</div>
+            <div className={`product-details-main-image${soldOut ? ' is-sold-out' : ''}`}>
+              {photos.length ? <button type="button" className="product-image-zoom" onClick={() => setPhotoViewerOpen(true)} aria-label={`Enlarge ${product.name} photo ${activePhoto + 1}`}><img src={mediaUrl(photos[activePhoto])} alt={`${product.name} view ${activePhoto + 1}`} /><span className="product-image-zoom-hint">CLICK TO ENLARGE</span></button> : <span>NO PRODUCT PHOTOS</span>}
+              {soldOut && <div className="sold-out-stamp" role="img" aria-label="Sold out"><span aria-hidden="true">SOLD OUT</span></div>}
+            </div>
             {photos.length > 1 && <div className="product-details-thumbnails" aria-label="Product photos">{photos.map((photo, index) => <button type="button" key={photo} className={index === activePhoto ? 'active' : ''} onClick={() => setActivePhoto(index)} aria-label={`Show product photo ${index + 1}`}><img src={mediaUrl(photo)} alt="" /></button>)}</div>}
           </div>
           <div className="product-details-info product-glass-card">
             <h1>{product.name}</h1><strong className="product-details-price">{fmt(product.price)}</strong>
+            {hasTrackedStock && !soldOut && <span className="product-details-stock">{product.stock} IN STOCK</span>}
             {product.fullDescription && <p className="product-full-description">{product.fullDescription}</p>}
             {needsSize && <fieldset className="product-size-field"><legend>SIZE</legend><div className="product-size-options">{sizeOptions.map(option => {
               const available = sizes.includes(option);
               return <button type="button" key={option} disabled={!available} aria-pressed={size === option} aria-label={`${option}${available ? '' : ', unavailable'}`} title={available ? option : `${option} is unavailable`} className={`${size === option ? 'selected' : ''}${available ? '' : ' unavailable'}`} onClick={() => setSize(option)}>{option}</button>;
             })}</div>{!size && <span className="select-size-hint">Select an available size. Crossed-out sizes are sold out.</span>}</fieldset>}
-            <div className="product-quantity"><span>QUANTITY</span><div className="product-quantity-controls"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity(value => Math.max(1, value - 1))}>&minus;</button><output aria-live="polite">{quantity}</output><button type="button" aria-label="Increase quantity" disabled={quantity >= 99} onClick={() => setQuantity(value => Math.min(99, value + 1))}>+</button></div></div>
+            <div className="product-quantity"><span>QUANTITY</span><div className="product-quantity-controls"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity(value => Math.max(1, value - 1))}>&minus;</button><output aria-live="polite">{quantity}</output><button type="button" aria-label="Increase quantity" disabled={quantity >= maxQuantity} onClick={() => setQuantity(value => Math.min(maxQuantity, value + 1))}>+</button></div></div>
             <button type="button" className="product-details-order whatsapp-order" disabled={!valid} onClick={() => onBuy(product, size, quantity)}>BUY NOW</button>
             <button type="button" className="product-details-add" disabled={!valid} onClick={() => onAdd(product, size, quantity)}>ADD TO CART</button>
           </div>

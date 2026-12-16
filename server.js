@@ -591,8 +591,15 @@ function parseSizes(value, fallback = []) {
   return [...new Set(parsed.map(size => size.trim()))];
 }
 
+function parseStock(value) {
+  if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '') return null;
+  const stock = Number(value);
+  return Number.isSafeInteger(stock) && stock >= 0 ? stock : null;
+}
+
 app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadProduct.array('photos', 4), (req, res) => {
-  const { name, price, tag } = req.body;
+  const { name, price, stock: stockInput, tag } = req.body;
+  const stock = parseStock(stockInput);
   const sizes = parseSizes(req.body.sizes);
   const uploadedPhotos = req.files || [];
   const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && /^https:\/\//i.test(url)) : [];
@@ -600,6 +607,10 @@ app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobCli
   if (!name || !price) {
     discardUploadedFiles(uploadedPhotos);
     return res.status(400).json({ message: 'Product name and price are required.' });
+  }
+  if (stock === null) {
+    discardUploadedFiles(uploadedPhotos);
+    return res.status(400).json({ message: 'Enter a whole-number quantity in stock (0 or more).' });
   }
   if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
   if (uploadedPhotos.length !== 4 && photoUrls.length !== 4) {
@@ -620,7 +631,7 @@ app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobCli
     name,
     sizes,
     price: Number(price) || 0,
-    stock: 0,
+    stock,
     tag: tag || 'DROP',
     photoUrl: photoUrls[0] || `/uploads/products/${uploadedPhotos[0].filename}`,
     photos: photoUrls.length === 4 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
@@ -635,10 +646,15 @@ app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlob
   const product = products.find((p) => p.id === req.params.id);
   if (!product) return res.status(404).json({ message: 'Product not found.' });
 
-  const { name, price, stock, tag } = req.body;
+  const { name, price, stock: stockInput, tag } = req.body;
+  const stock = stockInput === undefined ? undefined : parseStock(stockInput);
   const uploadedPhotos = req.files || [];
   const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && /^https:\/\//i.test(url)) : [];
   const sizes = parseSizes(req.body.sizes, product.sizes || []);
+  if (stockInput !== undefined && stock === null) {
+    discardUploadedFiles(uploadedPhotos);
+    return res.status(400).json({ message: 'Enter a whole-number quantity in stock (0 or more).' });
+  }
   if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
 
   if ((uploadedPhotos.length && uploadedPhotos.length !== 4) || (photoUrls.length && photoUrls.length !== 4)) {
@@ -654,7 +670,7 @@ app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlob
   }
   if (name) product.name = name;
   if (price !== undefined) product.price = Number(price) || 0;
-  if (stock !== undefined) product.stock = Number(stock) || 0;
+  if (stock !== undefined) product.stock = stock;
   if (tag) product.tag = tag;
   product.sizes = sizes;
 
@@ -813,6 +829,7 @@ app.post('/api/checkout/session', async (req, res) => {
   }
 
   const lineItems = [];
+  const requestedStock = new Map();
   for (const line of items) {
     const qty = Math.max(1, Math.min(99, Number(line?.qty) || 1));
     const item = findCartItem(line?.id);
@@ -822,8 +839,14 @@ app.post('/api/checkout/session', async (req, res) => {
     const size = typeof line?.size === 'string' ? line.size.trim() : '';
     const availableSizes = Array.isArray(item.sizes) ? item.sizes : [];
     if (availableSizes.length && !availableSizes.includes(size)) return res.status(400).json({ message: `Choose a valid size for "${item.name}".` });
-    if (typeof item.stock === 'number' && item.stock > 0 && item.stock < qty) {
-      return res.status(400).json({ message: `"${item.name}" only has ${item.stock} left in stock.` });
+    if (Number.isSafeInteger(item.stock) && item.stock >= 0) {
+      const requested = (requestedStock.get(item.id) || 0) + qty;
+      if (requested > item.stock) {
+        return res.status(400).json({
+          message: item.stock === 0 ? `"${item.name}" is sold out.` : `"${item.name}" only has ${item.stock} left in stock.`,
+        });
+      }
+      requestedStock.set(item.id, requested);
     }
     lineItems.push({ id: item.id, name: item.name, ...(size ? { size } : {}), price: Number(item.price) || 0, qty });
   }
@@ -846,9 +869,9 @@ app.post('/api/checkout/session', async (req, res) => {
     createdAt: new Date().toISOString(),
   };
 
-  for (const line of lineItems) {
-    const p = products.find((x) => x.id === line.id);
-    if (p && typeof p.stock === 'number' && p.stock > 0) p.stock = Math.max(0, p.stock - line.qty);
+  for (const [productId, quantity] of requestedStock) {
+    const product = products.find((item) => item.id === productId);
+    if (product) product.stock -= quantity;
   }
 
   orders.unshift(order);

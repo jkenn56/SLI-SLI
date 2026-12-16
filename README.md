@@ -4,6 +4,8 @@ The React storefront builds into `public/`; the Express app in `server.js` serve
 
 Products can list in-stock sizes in the admin product editor. Use **SET SMALL + MEDIUM** for those common sizes, or select individual standard/custom sizes. These choices are saved with each product; for clothing, selecting any standard size (XS–XXL) displays all six choices on the product page and crosses out the sizes not selected as available. Items without sizes remain size-free. **Buy Now** and **Add to cart** use the site's checkout.
 
+Set a whole-number stock quantity when adding or editing a product. Admins can mark a product sold out with the editor toggle, or unmark it and enter a positive quantity to make it available again. Submitted orders reduce stock automatically; when stock reaches zero, the storefront shows a diagonal Veteran Typewriter **SOLD OUT** stamp and disables ordering, while the admin product list indicates **SOLD OUT**. Orders refresh automatically in the admin panel.
+
 When the admin takes the whole site offline, the rotating SLI video appears above the vertically stacked reopening message, countdown, estimate, and email sign-up. Set a future date and time in the admin **Settings** tab; the date and time use the admin device's local timezone. Reopening emails are sent when the site is switched back online. Configure SMTP before relying on delivery.
 
 ## Run locally

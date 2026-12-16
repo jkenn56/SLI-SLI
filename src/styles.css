@@ -734,6 +734,36 @@ button, a, input { -webkit-tap-highlight-color: transparent; }
   object-fit: contain;
 }
 
+.product-image.is-sold-out img,
+.product-details-main-image.is-sold-out .product-image-zoom > img {
+  filter: grayscale(.65) brightness(1.12);
+  opacity: .8;
+}
+
+.sold-out-stamp {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: 50%;
+  width: min(92%, 380px);
+  box-sizing: border-box;
+  padding: 4px;
+  background: transparent;
+  color: #FF3E3E;
+  text-align: center;
+  transform: translate(-50%, -50%) rotate(-50deg);
+  pointer-events: none;
+}
+
+.sold-out-stamp > span {
+  color: #FF3E3E;
+  font-family: 'Veteran Typewriter', monospace;
+  font-size: clamp(20px, 5vw, 36px);
+  line-height: 1;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+
 .product-image-angle {
   position: absolute;
   right: 10px;
@@ -1266,6 +1296,7 @@ body,
 .product-details-info { min-width: 0; }
 
 .product-details-main-image {
+  position: relative;
   display: grid;
   width: 100%;
   aspect-ratio: 4 / 5;
