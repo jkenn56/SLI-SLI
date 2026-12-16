@@ -827,16 +827,25 @@ button, a, input { -webkit-tap-highlight-color: transparent; }
   width: min(440px, 100%);
   height: 100dvh;
   padding: 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--panel);
   border-left: 1px solid var(--line);
 }
 .drawer-head, .drawer-foot > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .drawer-foot { display: grid; gap: 16px; margin-top: auto; padding-top: 24px; }
-.cart-row { padding: 14px 0; border-bottom: 1px solid var(--line); }
-.cart-row-content { display: grid; justify-items: start; gap: 6px; }
-.cart-product-details { display: inline-flex; min-height: 32px; align-items: center; color: #FF3E3E; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-decoration: underline; text-underline-offset: 3px; }
+.cart-row { margin-bottom: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.cart-row-content { display: grid; gap: 10px; }
+.cart-product-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.cart-product-name { min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.4; }
+.cart-product-details { display: inline-flex; min-height: 32px; align-items: center; color: #FF3E3E; font-size: clamp(8px, 2.4vw, 10px); font-weight: 700; letter-spacing: .08em; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .cart-product-details:hover { color: #D92F2F; }
 .cart-product-details:focus-visible { outline: 2px solid #FF3E3E; outline-offset: 3px; }
+.cart-size-choice { display: grid; gap: 5px; color: var(--muted); font-size: 9px; letter-spacing: .08em; }
+.cart-row .cart-size-choice select { width: 100%; margin: 0; }
+.cart-remove-item { justify-self: end; min-height: 34px; padding: 6px 10px; border: 1px solid #FF3E3E; background: transparent; color: #FF3E3E; font: inherit; font-size: 9px; font-weight: 700; letter-spacing: .08em; cursor: pointer; }
+.cart-remove-item:hover { background: #FF3E3E; color: #fff; }
+.cart-remove-item:focus-visible { outline: 2px solid #FF3E3E; outline-offset: 3px; }
 .checkout { z-index: 70; overflow-y: auto; background: #f2f0eb; color: #0a0a0a; }
 .checkout-items { display: grid; gap: 12px; }
 .checkout-item { padding: 12px; border: 1px solid #d5d3cf; border-radius: 10px; background: #fff; }

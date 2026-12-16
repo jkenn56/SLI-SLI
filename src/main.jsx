@@ -10,6 +10,7 @@ const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const API_ORIGIN = /^https?:\/\//i.test(API) ? API.replace(/\/api$/, '') : '';
 const mediaUrl = path => /^https?:\/\//i.test(String(path || '')) ? path : `${API_ORIGIN}${path || ''}`;
 const fmt = (n) => `RWF ${Number(n || 0).toLocaleString()}`;
+const calculateCartSubtotal = items => items.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
 const MOBILE_MONEY_NUMBER = '0791744472';
 const MOBILE_MONEY_USSD = `*182*1*1*${MOBILE_MONEY_NUMBER}`;
 const MOBILE_MONEY_NAMES = ['BYIRINGIRO Pierrot', 'Luron Lune'];
@@ -300,7 +301,7 @@ function CheckoutPage({ items, total, onBack, onOrderPlaced }) {
 }
 
 /* â”€â”€â”€ CART DRAWER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-function Cart({ items, total, onClose, onCheckout, onSetSize, onViewProduct }) {
+function Cart({ items, total, onClose, onCheckout, onSetSize, onViewProduct, onRemoveItem }) {
   return (
     <>
       <div className="shade" onClick={onClose} />
@@ -313,21 +314,39 @@ function Cart({ items, total, onClose, onCheckout, onSetSize, onViewProduct }) {
           ? items.map(it => (
             <div className="cart-row" key={`${it.id}-${it.size || ''}`}>
               <div className="cart-row-content">
-                <span>PRODUCTS YOU ADDED</span>
-                <a
-                  className="cart-product-details"
-                  href={`/product/${encodeURIComponent(it.id)}`}
-                  aria-label={`View details for ${it.name}`}
-                  onClick={event => {
-                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                    event.preventDefault();
-                    onViewProduct(it);
-                  }}
-                >
-                  VIEW PRODUCT DETAILS
-                </a>
-                {it.sizes?.length ? <select aria-label={`Choose size for ${it.name}`} value={it.size || ''} onChange={event => onSetSize(it.id, it.size || '', event.target.value)}><option value=''>SELECT SIZE</option>{it.sizes.map(size => <option key={size} value={size}>{size}</option>)}</select> : null}
+                <div className="cart-product-heading">
+                  <strong className="cart-product-name">{it.name}</strong>
+                  <a
+                    className="cart-product-details"
+                    href={`/product/${encodeURIComponent(it.id)}`}
+                    aria-label={`View details for ${it.name}`}
+                    onClick={event => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                      event.preventDefault();
+                      onViewProduct(it);
+                    }}
+                  >
+                    VIEW PRODUCT DETAILS
+                  </a>
+                </div>
+                {it.sizes?.length ? (
+                  <label className="cart-size-choice">
+                    <span>CHOOSE PRODUCT SIZE</span>
+                    <select aria-label={`Choose size for ${it.name}`} value={it.size || ''} onChange={event => onSetSize(it.id, it.size || '', event.target.value)}>
+                      <option value=''>SELECT SIZE</option>
+                      {it.sizes.map(size => <option key={size} value={size}>{size}</option>)}
+                    </select>
+                  </label>
+                ) : null}
                 {it.size && <small>SIZE: {it.size}</small>}
+                <button
+                  type="button"
+                  className="cart-remove-item"
+                  aria-label={`Remove ${it.name}${it.size ? ` size ${it.size}` : ''} from cart`}
+                  onClick={() => onRemoveItem(it.id, it.size || '')}
+                >
+                  REMOVE FROM CART
+                </button>
               </div>
             </div>
           ))
@@ -716,7 +735,7 @@ export default function App() {
     };
   }, [menuOpen]);
 
-  const total = cart.reduce((s, i) => s + Number(i.price) * i.qty, 0);
+  const total = calculateCartSubtotal(cart);
   const cartCount = cart.reduce((s, i) => s + i.qty, 0);
 
   function addToCart(p, size = '', quantity = 1) {
@@ -739,6 +758,10 @@ export default function App() {
       next.forEach(item => { const found = merged.find(entry => entry.id === item.id && (entry.size || '') === (item.size || '')); if (found) found.qty += item.qty; else merged.push(item); });
       return merged;
     });
+  }
+
+  function removeCartItem(id, size) {
+    setCart(current => current.filter(item => item.id !== id || (item.size || '') !== size));
   }
 
   function orderCart() {
@@ -875,7 +898,7 @@ export default function App() {
       })()}
 
 
-      {route.kind === 'checkout' && !settings.siteOffline && <CheckoutPage items={cart} total={cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0)} onBack={() => navigate('store')} onOrderPlaced={() => setCart([])} />}
+      {route.kind === 'checkout' && !settings.siteOffline && <CheckoutPage items={cart} total={calculateCartSubtotal(cart)} onBack={() => navigate('store')} onOrderPlaced={() => setCart([])} />}
 
       {/* OFFLINE - WHOLE SITE */}
       {settings.siteOffline && (
@@ -912,7 +935,7 @@ export default function App() {
       {!settings.siteOffline && <SiteFooter tab={tab} onNavigate={navigate} />}
 
       {/* CART */}
-      {cartOpen && !settings.siteOffline && <Cart items={cart} total={total} onClose={() => setCartOpen(false)} onCheckout={orderCart} onSetSize={setCartSize} onViewProduct={viewCartProduct} />}
+      {cartOpen && !settings.siteOffline && <Cart items={cart} total={total} onClose={() => setCartOpen(false)} onCheckout={orderCart} onSetSize={setCartSize} onViewProduct={viewCartProduct} onRemoveItem={removeCartItem} />}
 
     </div>
   );
