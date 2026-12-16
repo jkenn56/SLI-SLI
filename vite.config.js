@@ -14,6 +14,8 @@ export default defineConfig({
     proxy: {
       '/api': localBackend,
       '/assets': localBackend,
+      '/favicon.png': localBackend,
+      '/veteran-typewriter.ttf': localBackend,
       '/uploads': localBackend,
       '/checkout': localBackend,
       '/admin': localBackend,
