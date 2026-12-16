@@ -431,11 +431,11 @@ function LeaguePage({ onAdd, onBuy, offline }) {
       <main className="league-page">
         <section className="section">
           <div className="section-head">
-            <h2>LAST LEAGUE FINAL</h2>
+            <h2>LAST LEAGUE RADIO</h2>
           </div>
           <div className="empty-state">
             <strong>SIGNAL PAUSED</strong>
-            <span>The Last League Final is temporarily offline.<br />Check back soon.</span>
+            <span>The Last League Radio is temporarily offline.<br />Check back soon.</span>
           </div>
         </section>
       </main>
@@ -449,7 +449,7 @@ function LeaguePage({ onAdd, onBuy, offline }) {
 
       <section className="section">
         <div className="section-head">
-          <h2>LAST LEAGUE FINAL</h2>
+          <h2>LAST LEAGUE RADIO</h2>
           <span>{items.length} broadcasts</span>
         </div>
 
@@ -464,7 +464,7 @@ function LeaguePage({ onAdd, onBuy, offline }) {
         {feedStatus === 'ready' && items.length === 0 && (
           <div className="empty-state">
             <strong>SIGNAL LOST</strong>
-            <span>No broadcasts have been published yet.<br />Check back soon - the Last League Final is coming.</span>
+            <span>No broadcasts have been published yet.<br />Check back soon - the Last League Radio is coming.</span>
           </div>
         )}
 
@@ -518,12 +518,12 @@ function LeaguePage({ onAdd, onBuy, offline }) {
 /* â”€â”€â”€ SOCIALS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 const MENU_PAGES = [
   { id: 'store', label: 'SLI-STORE' },
-  { id: 'league', label: 'LAST LEAGUE FINAL' },
+  { id: 'league', label: 'LAST LEAGUE RADIO' },
 ];
 
 const FOOTER_PAGES = [
   { id: 'store', label: 'SLI-STORE' },
-  { id: 'league', label: 'LAST LEAGUE FINAL' },
+  { id: 'league', label: 'LAST LEAGUE RADIO' },
 ];
 
 const SOCIALS = [

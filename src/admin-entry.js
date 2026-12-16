@@ -379,7 +379,7 @@ function renderLeagueTab(body) {
     <div class="upload-panel">
       ${editing ? `<button class="cancel-edit" data-cancel-edit>← CANCEL EDIT</button>` : ''}
       <p class="kicker">${editing ? 'EDIT BROADCAST' : 'UPLOAD BROADCAST'}</p>
-      <h3>Last League Final</h3>
+      <h3>Last League Radio</h3>
       <form id="league-form">
         <div class="field"><label>EPISODE VIDEO ${editing ? '(LEAVE EMPTY TO KEEP CURRENT)' : ''}</label><input name="video" type="file" accept="video/*" ${editing ? '' : 'required'}/></div>
         <div class="field"><label>EPISODE TITLE</label><input name="episodeTitle" value="${esc(editing?.episodeTitle || '')}" placeholder="LAST LEAGUE EP. 06" required/></div>
@@ -643,7 +643,7 @@ function renderSettingsTab(body) {
       </div>
       <div class="setting-card">
         <strong>LEAGUE</strong>
-        <span>Pause the Last League Final section.</span>
+        <span>Pause the Last League Radio section.</span>
         <div class="switch-row">
           <small>${s.leagueOffline?'OFFLINE':'ONLINE'}</small>
           <input type="checkbox" class="switch" data-setting="leagueOffline" ${s.leagueOffline?'checked':''}/>
