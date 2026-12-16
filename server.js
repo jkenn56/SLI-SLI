@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 import { get as getBlob, put as putBlob } from '@vercel/blob';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { handleUpload } from '@vercel/blob/client';
 import seedData from './data-seed.js';
 import fs from 'fs';
@@ -22,6 +23,7 @@ const hasBlobWriteToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 const blobDataConfigured = hasBlobWriteToken || Boolean(process.env.BLOB_STORE_ID && process.env.VERCEL_OIDC_TOKEN);
 const catalogBlobPath = 'sli-benshii/catalog.json';
 const settingsBlobPath = 'sli-benshii/settings.json';
+const subscribersBlobPath = 'sli-benshii/reopening-subscribers.json.enc';
 const uploadDir = path.join(runtimeDir, 'uploads');
 const FRONTEND_URL = (process.env.FRONTEND_URL || (process.env.VERCEL ? '/' : 'http://localhost:5173')).replace(/\/$/, '') || '/';
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -105,6 +107,7 @@ function safeUnlink(relUrl) {
 const settingsPath = path.join(runtimeDir, 'settings.json');
 const subscribersPath = path.join(runtimeDir, 'reopening-subscribers.json');
 const defaultSettings = { siteOffline: false, storeOffline: false, leagueOffline: false, reopeningAt: '' };
+const reopeningSubscriptionEnabled = !isVercel || (blobDataConfigured && Boolean(JWT_SECRET));
 const smtpHost = process.env.SMTP_HOST;
 const smtpPort = process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : 587;
 const smtpFrom = process.env.SMTP_FROM;
@@ -124,7 +127,6 @@ const mailer = mailerConfigured ? nodemailer.createTransport({
   secure: process.env.SMTP_SECURE === 'true' || smtpPort === 465,
   ...(smtpUser ? { auth: { user: smtpUser, pass: smtpPass } } : {}),
 }) : null;
-let reopeningSubscribers = [];
 
 async function readSettings() {
   try {
@@ -154,24 +156,67 @@ async function writeSettings(settings) {
   fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
 }
 
-function readSubscribers() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(subscribersPath, 'utf8'));
-    if (!Array.isArray(raw) || raw.some(email => typeof email !== 'string')) {
-      throw new Error('Reopening subscriber data must be an array of email addresses.');
+function subscriberEncryptionKey() {
+  if (!JWT_SECRET) throw new Error('JWT_SECRET is required to protect reopening subscriber addresses.');
+  return createHash('sha256').update(JWT_SECRET).digest();
+}
+
+function parseSubscriberList(raw) {
+  if (!Array.isArray(raw) || raw.some(email => typeof email !== 'string')) {
+    throw new Error('Reopening subscriber data must be an array of email addresses.');
+  }
+  return [...new Set(raw.map(email => email.trim().toLowerCase()).filter(Boolean))];
+}
+
+async function readSubscribers() {
+  if (isVercel) {
+    let stored;
+    try {
+      stored = await getBlob(subscribersBlobPath, { access: 'public' });
+    } catch (error) {
+      if (error.status === 404 || error.statusCode === 404 || error.code === 'blob_not_found') return [];
+      throw error;
     }
-    return [...new Set(raw.map(email => email.trim().toLowerCase()).filter(Boolean))];
+    if (!stored?.stream) return [];
+    const encrypted = await new Response(stored.stream).json();
+    const decipher = createDecipheriv('aes-256-gcm', subscriberEncryptionKey(), Buffer.from(encrypted.iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(encrypted.tag, 'base64'));
+    const plaintext = Buffer.concat([
+      decipher.update(Buffer.from(encrypted.data, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+    return parseSubscriberList(JSON.parse(plaintext));
+  }
+
+  try {
+    return parseSubscriberList(JSON.parse(fs.readFileSync(subscribersPath, 'utf8')));
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
   }
 }
 
-function writeSubscribers() {
-  fs.writeFileSync(subscribersPath, JSON.stringify(reopeningSubscribers, null, 2));
+async function writeSubscribers(subscribers) {
+  if (isVercel) {
+    // Vercel Blob objects are public, so encrypt addresses before persisting them.
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', subscriberEncryptionKey(), iv);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(subscribers)), cipher.final()]);
+    await putBlob(subscribersBlobPath, JSON.stringify({
+      iv: iv.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+      data: encrypted.toString('base64'),
+    }), {
+      access: 'public',
+      allowOverwrite: true,
+      addRandomSuffix: false,
+      contentType: 'application/json',
+      cacheControlMaxAge: 0,
+    });
+    return;
+  }
+  fs.writeFileSync(subscribersPath, JSON.stringify(subscribers, null, 2));
 }
-
-reopeningSubscribers = readSubscribers();
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -266,6 +311,7 @@ async function notifyOrderContacts(order) {
 }
 
 async function notifyReopeningSubscribers() {
+  const reopeningSubscribers = await readSubscribers();
   const pending = [];
   for (const email of reopeningSubscribers) {
     try {
@@ -282,8 +328,7 @@ async function notifyReopeningSubscribers() {
   }
   const sent = reopeningSubscribers.length - pending.length;
   if (sent > 0) {
-    reopeningSubscribers = pending;
-    writeSubscribers();
+    await writeSubscribers(pending);
   }
   return { sent, failed: pending.length };
 }
@@ -409,15 +454,19 @@ app.post('/api/blob-upload', async (req, res) => {
 });
 
 app.get('/api/settings', async (req, res) => {
-  res.json({ ...await readSettings(), emailNotificationsEnabled: mailerConfigured });
+  res.json({
+    ...await readSettings(),
+    emailNotificationsEnabled: mailerConfigured,
+    reopeningSubscriptionEnabled,
+  });
 });
 
 app.put('/api/settings', requireAdmin, requirePersistentStorage, async (req, res) => {
   const previousSettings = await readSettings();
   const reopeningAtInput = typeof req.body?.reopeningAt === 'string' ? req.body.reopeningAt.trim() : '';
   const reopeningAtDate = reopeningAtInput ? new Date(reopeningAtInput) : null;
-  if (reopeningAtInput && Number.isNaN(reopeningAtDate.getTime())) {
-    return res.status(400).json({ message: 'Enter a valid estimated reopening date and time.' });
+  if (reopeningAtInput && (Number.isNaN(reopeningAtDate.getTime()) || reopeningAtDate.getTime() <= Date.now())) {
+    return res.status(400).json({ message: 'Enter an estimated reopening date and time in the future.' });
   }
   const settings = {
     siteOffline: Boolean(req.body?.siteOffline),
@@ -428,17 +477,22 @@ app.put('/api/settings', requireAdmin, requirePersistentStorage, async (req, res
   try {
     await writeSettings(settings);
     let notificationWarning = '';
-    if (previousSettings.siteOffline && !settings.siteOffline && reopeningSubscribers.length) {
+    if (previousSettings.siteOffline && !settings.siteOffline) {
       if (!mailer) {
         notificationWarning = 'The site is online, but reopening emails could not be sent because SMTP is not configured.';
       } else {
-        const result = await notifyReopeningSubscribers();
-        if (result.failed) {
-          notificationWarning = `${result.sent} reopening email(s) sent; ${result.failed} could not be sent and remain saved for retry.`;
+        try {
+          const result = await notifyReopeningSubscribers();
+          if (result.failed) {
+            notificationWarning = `${result.sent} reopening email(s) sent; ${result.failed} could not be sent and remain saved for retry.`;
+          }
+        } catch (error) {
+          console.error('Could not send reopening notifications:', error.code || error.name || 'unknown error');
+          notificationWarning = 'The site is online, but reopening notifications could not be processed. Subscriber addresses remain saved.';
         }
       }
     }
-    res.json({ ...settings, emailNotificationsEnabled: mailerConfigured, notificationWarning });
+    res.json({ ...settings, emailNotificationsEnabled: mailerConfigured, reopeningSubscriptionEnabled, notificationWarning });
   } catch (error) {
     console.error('Could not save site settings:', error.message);
     res.status(500).json({ message: 'Could not save site settings or update reopening notifications.' });
@@ -446,8 +500,8 @@ app.put('/api/settings', requireAdmin, requirePersistentStorage, async (req, res
 });
 
 app.post('/api/notifications/subscribe', async (req, res) => {
-  if (!mailer) {
-    return res.status(503).json({ message: 'Email alerts are not available right now.' });
+  if (!reopeningSubscriptionEnabled) {
+    return res.status(503).json({ message: 'Email sign-ups are unavailable because secure persistent storage is not configured.' });
   }
   if (!(await readSettings()).siteOffline) {
     return res.status(409).json({ message: 'The site is online; no reopening alert is needed.' });
@@ -457,12 +511,16 @@ app.post('/api/notifications/subscribe', async (req, res) => {
     return res.status(400).json({ message: 'Enter a valid email address.' });
   }
   try {
-    await mailer.verify();
+    const reopeningSubscribers = await readSubscribers();
     if (!reopeningSubscribers.includes(email)) {
       reopeningSubscribers.push(email);
-      writeSubscribers();
+      await writeSubscribers(reopeningSubscribers);
     }
-    res.json({ message: 'You’re signed up for one email when the site reopens.' });
+    res.json({
+      message: mailer
+        ? 'You’re signed up for one email when the site reopens.'
+        : 'Your email is saved. The store admin must configure email delivery before a reopening alert can be sent.',
+    });
   } catch (error) {
     console.error('Could not save reopening email subscription:', error.code || error.name || 'unknown error');
     res.status(503).json({ message: 'Email alerts are temporarily unavailable. Please try again later.' });

@@ -1,12 +1,14 @@
-﻿# SLI-BENSHII
+# SLI-BENSHII
 
-This repository is configured as one Vercel project from its root. The React storefront builds into root `public/`, and root `server.js` serves the storefront, API, and admin page on the same domain.
+The React storefront builds into `public/`; the Express app in `server.js` serves the storefront, API, and admin page from the same project.
 
-The store's **Buy Now** action opens a product detail page. **Go to Showroom** opens a dedicated page for that item with its uploaded photos, zoom controls, and the WhatsApp order button. Admins can publish products with four photos. Store and cart orders open a WhatsApp message to `+250 791 744 472` for the customer to send.
+Products can list in-stock sizes in the admin product editor. For clothing, selecting any standard size (XS–XXL) displays all six choices on the product page and crosses out the sizes not selected as available. Items without sizes remain size-free. **Buy Now** and **Add to cart** use the site's checkout.
+
+When the admin takes the whole site offline, visitors see the reopening countdown, estimate, and email sign-up. Set a future date and time in the admin **Settings** tab; the date and time use the admin device's local timezone. Reopening emails are sent when the site is switched back online. Configure SMTP before relying on delivery.
 
 ## Run locally
 
-Copy `.env.example` to `.env` and set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a long random `JWT_SECRET`. Then install dependencies and run these in separate terminals:
+Copy `.env.example` to `.env.local` and set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a long random `JWT_SECRET`. Configure the `SMTP_*` values if you want to send order and reopening emails. Then run the frontend and API in separate terminals:
 
 ```powershell
 npm install
@@ -17,19 +19,17 @@ npm run dev
 npm start
 ```
 
-Open `http://localhost:5173`. Express serves the API on port 5000; the admin page is at `http://localhost:5000/admin`.
+Open `http://localhost:5173`. Express serves the API on port 5000; the admin page is at `http://localhost:5000/admin.html`.
 
 ## Deploy on Vercel
 
-Import the GitHub repository as one project. Set **Root Directory** to `./` (the repository root) and use the Express framework preset. Do not create a Services project. `vercel.json` runs `npm run build`; Vercel serves the generated static files from `public/` and routes application requests to the Express app in `server.js`. The routes are `/`, `/product/:id`, `/showroom/:id`, `/api/*`, `/uploads/*`, and `/admin`.
+Import the GitHub repository as a single project from its root and use the Express framework preset. `vercel.json` runs `npm run build`.
 
-Add these environment variables in Vercel for both Production and Preview:
+Configure these environment variables for Production and Preview:
 
-- `ADMIN_EMAIL`: the admin login email.
-- `ADMIN_PASSWORD`: a strong admin password.
-- `JWT_SECRET`: a long, unique random value.
-- `PUBLIC_SITE_URL`: the deployed site URL, used for email links (for example, `https://your-domain.vercel.app`).
+- `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a long, unique `JWT_SECRET`.
+- Connect a Vercel Blob store and set `BLOB_READ_WRITE_TOKEN` for durable catalog, settings, and upload storage.
+- `PUBLIC_SITE_URL` for links in reopening emails.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_FROM`, `SMTP_USER`, and `SMTP_PASS` for email delivery.
 
-Do not set `PORT`; Vercel manages it. The production API shares the storefront domain, so no `VITE_API_URL` is needed. Optional reopening email alerts use `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM`.
-
-**Persistence needs setup before production use:** the API writes catalog, settings, subscribers, and uploaded photos to local files. Vercel Functions do not provide durable writable project storage. Add a persistent database and object storage, then connect the API to them before relying on admin edits or photo uploads on the deployed site. Static catalog content and media included in the repository can still be served. WhatsApp order messages are sent directly by the customer and are not stored in this site's admin Orders tab. Keep credentials in the host's environment settings, not in Git.
+Reopening subscriber addresses are encrypted before being stored in Vercel Blob; keep `JWT_SECRET` stable so the app can decrypt pending addresses. Without SMTP, addresses can be saved but reopening alerts cannot be delivered. Keep credentials in the host's environment settings, not in Git.

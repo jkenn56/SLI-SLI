@@ -175,6 +175,11 @@ button, input, textarea { font: inherit; cursor: pointer; }
 .reopening-setting { margin: 0 0 18px; }
 .reopening-setting span, .email-alert-setting { color: var(--muted); font-size: 11px; line-height: 1.7; }
 .email-alert-setting strong { color: var(--accent); }
+.reopening-date-time { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0; }
+.reopening-date-time label { display: grid; gap: 6px; }
+.reopening-date-time input { min-width: 0; width: 100%; padding: 12px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; color-scheme: dark; }
+.app.light .reopening-date-time input { color-scheme: light; }
+.size-availability-help { display: block; margin-top: 6px; color: var(--muted); font-size: 10px; line-height: 1.6; }
 
 .admin-size-options{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}.admin-size-options label{position:relative}.admin-size-options input{position:absolute;opacity:0;pointer-events:none}.admin-size-options span{display:inline-flex;min-height:36px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:4px;cursor:pointer}.admin-size-options input:checked+span{background:var(--accent);color:var(--bg);border-color:var(--accent)}.custom-size-row{display:flex;gap:8px}.custom-size-row input{flex:1;min-width:0}.admin-custom-sizes{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.order-row{height:auto;min-height:0}.order-row .product-row-info{gap:7px}.order-row .product-row-info span{white-space:normal}
 .admin-price{color:#FF3E3E!important}

@@ -113,6 +113,11 @@ function ProductCard({ product, onAdd, onOpen }) {
 function ProductDetails({ product, onAdd, onBuy, onBack }) {
   const photos = (Array.isArray(product.photos) && product.photos.length ? product.photos : [product.photoUrl].filter(Boolean)).slice(0, 4);
   const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+  const standardSizes = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+  const isGarment = /\b(?:tee|t-?shirt|shirt|hoodie|sweatshirt|jacket|coat|pants|trousers|shorts)\b/i.test(product.name);
+  const sizeOptions = sizes.some(option => standardSizes.includes(option)) || isGarment
+    ? [...standardSizes, ...sizes.filter(option => !standardSizes.includes(option))]
+    : sizes;
   const [activePhoto, setActivePhoto] = useState(0);
   const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
   const [size, setSize] = useState('');
@@ -135,7 +140,7 @@ function ProductDetails({ product, onAdd, onBuy, onBack }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [photoViewerOpen, photos.length]);
-  const needsSize = sizes.length > 0;
+  const needsSize = sizeOptions.length > 0;
   const valid = !needsSize || sizes.includes(size);
   return (
     <main className="product-page">
@@ -149,7 +154,10 @@ function ProductDetails({ product, onAdd, onBuy, onBack }) {
           <div className="product-details-info product-glass-card">
             <h1>{product.name}</h1><strong className="product-details-price">{fmt(product.price)}</strong>
             {product.fullDescription && <p className="product-full-description">{product.fullDescription}</p>}
-            {needsSize && <fieldset className="product-size-field"><legend>SIZE</legend><div className="product-size-options">{sizes.map(option => <button type="button" key={option} aria-pressed={size === option} className={size === option ? 'selected' : ''} onClick={() => setSize(option)}>{option}</button>)}</div>{!size && <span className="select-size-hint">Select size to continue</span>}</fieldset>}
+            {needsSize && <fieldset className="product-size-field"><legend>SIZE</legend><div className="product-size-options">{sizeOptions.map(option => {
+              const available = sizes.includes(option);
+              return <button type="button" key={option} disabled={!available} aria-pressed={size === option} aria-label={`${option}${available ? '' : ', unavailable'}`} title={available ? option : `${option} is unavailable`} className={`${size === option ? 'selected' : ''}${available ? '' : ' unavailable'}`} onClick={() => setSize(option)}>{option}</button>;
+            })}</div>{!size && <span className="select-size-hint">Select an available size. Crossed-out sizes are sold out.</span>}</fieldset>}
             <div className="product-quantity"><span>QUANTITY</span><div className="product-quantity-controls"><button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity(value => Math.max(1, value - 1))}>&minus;</button><output aria-live="polite">{quantity}</output><button type="button" aria-label="Increase quantity" disabled={quantity >= 99} onClick={() => setQuantity(value => Math.min(99, value + 1))}>+</button></div></div>
             <button type="button" className="product-details-order whatsapp-order" disabled={!valid} onClick={() => onBuy(product, size, quantity)}>BUY NOW</button>
             <button type="button" className="product-details-add" disabled={!valid} onClick={() => onAdd(product, size, quantity)}>ADD TO CART</button>
@@ -533,7 +541,7 @@ function SiteFooter({ tab, onNavigate }) {
 }
 
 /* â”€â”€â”€ APP â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-function ReopeningNotificationForm() {
+function ReopeningNotificationForm({ emailNotificationsEnabled }) {
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -567,7 +575,7 @@ function ReopeningNotificationForm() {
           id="reopening-email"
           type="email"
           autoComplete="email"
-          placeholder="Your email address"
+          placeholder="Your email"
           value={email}
           onChange={e => setEmail(e.target.value)}
           required
@@ -575,8 +583,39 @@ function ReopeningNotificationForm() {
         <button type="submit" disabled={busy}>{busy ? 'SAVING...' : 'NOTIFY ME'}</button>
       </div>
       <span className="reopening-form-note">Your address is used only for this reopening alert.</span>
+      {!emailNotificationsEnabled && <span className="reopening-form-note">Email delivery is not configured yet. The store admin must finish email setup before alerts can be sent.</span>}
       {status && <span className="reopening-form-status" role="status">{status}</span>}
     </form>
+  );
+}
+
+function ReopeningCountdown({ reopeningAt }) {
+  const target = new Date(reopeningAt).getTime();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!Number.isFinite(target)) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [target]);
+
+  if (!Number.isFinite(target)) return null;
+  const remaining = Math.max(0, target - now);
+  const units = [
+    ['DAYS', Math.floor(remaining / 86400000)],
+    ['HOURS', Math.floor((remaining / 3600000) % 24)],
+    ['MINUTES', Math.floor((remaining / 60000) % 60)],
+    ['SECONDS', Math.floor((remaining / 1000) % 60)],
+  ];
+
+  return (
+    <div className="reopening-countdown" aria-label="Estimated time until reopening">
+      {units.map(([label, value]) => (
+        <div className="reopening-countdown-unit" key={label}>
+          <strong>{String(value).padStart(2, '0')}</strong>
+          <span>{label}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -586,6 +625,7 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [route, setRoute] = useState(routeFromLocation);
   const [productsLoaded, setProductsLoaded] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [intro, setIntro] = useState(true);
   const [tab, setTab] = useState('store');
   const [dark, setDark] = useState(true);
@@ -597,6 +637,7 @@ export default function App() {
     leagueOffline: false,
     reopeningAt: '',
     emailNotificationsEnabled: false,
+    reopeningSubscriptionEnabled: false,
   });
   const navRef = useRef(null);
 
@@ -640,7 +681,7 @@ export default function App() {
   }, [cart]);
 
   useEffect(() => {
-    fetch(`${API}/settings`).then(r => r.ok ? r.json() : null).then(s => { if (s) setSettings(s); }).catch(() => {});
+    fetch(`${API}/settings`).then(r => r.ok ? r.json() : null).then(s => { if (s) setSettings(s); }).catch(() => {}).finally(() => setSettingsLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -705,11 +746,21 @@ export default function App() {
     window.scrollTo({ top: 0 });
   }
 
+  if (!settingsLoaded) {
+    return (
+      <div className="app dark">
+        <main className="offline-screen">
+          <div className="offline-card offline-loading">
+            <p>CHECKING STORE STATUS...</p>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
-    <div className={`app ${dark ? 'dark' : 'light'}${route.kind === 'product' ? ' product-route' : ''}`}>
-      {!settings.siteOffline && (
-        <video
+    <div className={`app ${dark ? 'dark' : 'light'}${route.kind === 'product' ? ' product-route' : ''}${settings.siteOffline ? ' site-offline' : ''}`}>
+      <video
           className={`site-background-video is-visible${scrolled ? ' is-blurred' : ''}`}
           key={dark ? 'dark-background' : 'light-background'}
           src={dark ? darkBackgroundUrl : lightBackgroundUrl}
@@ -721,11 +772,10 @@ export default function App() {
           aria-hidden="true"
           tabIndex={-1}
         />
-      )}
-      {intro && <Intro onDone={() => setIntro(false)} />}
+      {!settings.siteOffline && intro && <Intro onDone={() => setIntro(false)} />}
 
       {/* NAV */}
-      <header ref={navRef} className={`nav${scrolled ? ' is-scrolled' : ''}`}>
+      {!settings.siteOffline && <header ref={navRef} className={`nav${scrolled ? ' is-scrolled' : ''}`}>
         <button className="brand" onClick={() => navigate('store')} aria-label="SLI-BENSHII home">
           <img src={logoUrl} alt="SLI-BENSHII" className="brand-logo" />
         </button>
@@ -756,7 +806,7 @@ export default function App() {
             <b>{cartCount}</b>
           </button>
         </div>
-      </header>
+      </header>}
 
       {/* STORE */}
       {route.kind === 'section' && tab === 'store' && !settings.siteOffline && (
@@ -810,19 +860,18 @@ export default function App() {
       {settings.siteOffline && (
         <main className="offline-screen">
           <div className="offline-card">
-            <h1>SLI<span>-</span>BENSHII</h1>
-            <p>We're a little busy right now.<br />The site is temporarily offline — stay tuned.</p>
+            <p className="offline-message">The store will reopen for the next drop.</p>
+            <ReopeningCountdown reopeningAt={settings.reopeningAt} />
             {settings.reopeningAt && !Number.isNaN(new Date(settings.reopeningAt).getTime()) && (
               <p className="reopening-estimate">
-                Estimated reopening: <strong>{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(settings.reopeningAt))}</strong>
+                Estimated reopening <strong>{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(settings.reopeningAt))}</strong>
               </p>
             )}
-            {settings.emailNotificationsEnabled ? (
-              <ReopeningNotificationForm />
+            {settings.reopeningSubscriptionEnabled ? (
+              <ReopeningNotificationForm emailNotificationsEnabled={settings.emailNotificationsEnabled} />
             ) : (
-              <p className="notification-unavailable">Email alerts are not available right now. Please check back soon.</p>
+              <p className="notification-unavailable">Email sign-ups are temporarily unavailable. Please check back soon.</p>
             )}
-            <a href={`${API_ORIGIN}/admin.html`}>ADMIN ACCESS</a>
           </div>
         </main>
       )}

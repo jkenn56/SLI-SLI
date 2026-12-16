@@ -17,11 +17,15 @@ const root = document.getElementById('admin-root');
 const KEY = 'sliAdminToken';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const localDateTimeValue = (value) => {
+const localDateTimeParts = (value) => {
   const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? ''
-    : new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  if (Number.isNaN(date.getTime())) return { date: '', time: '' };
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString();
+  return { date: local.slice(0, 10), time: local.slice(11, 16) };
+};
+const localDateValue = (date) => {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString();
+  return local.slice(0, 10);
 };
 
 const state = {
@@ -243,7 +247,7 @@ function renderStoreTab(body) {
         <div class="field"><label>FOUR PRODUCT PHOTOS ${editing ? '(SELECT ALL 4 TO REPLACE)' : '(SELECT ALL 4)'}</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
         <div class="field"><label>PRICE (RWF)</label><input name="price" type="number" min="1" value="${editing ? editing.price : ''}" required/></div>
-        <div class="field"><label>SIZES</label><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="custom-size-row"><input id="custom-size-input" type="text" maxlength="32" placeholder="Custom size"/><button type="button" class="row-btn" id="add-custom-size">ADD SIZE</button></div><div class="admin-custom-sizes" id="custom-size-tags"></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
+        <div class="field"><label>AVAILABLE SIZES</label><span class="size-availability-help">Check the sizes in stock. Unchecked clothing sizes appear crossed out on the product page.</span><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="custom-size-row"><input id="custom-size-input" type="text" maxlength="32" placeholder="Custom size"/><button type="button" class="row-btn" id="add-custom-size">ADD SIZE</button></div><div class="admin-custom-sizes" id="custom-size-tags"></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
         <button class="btn-primary" type="submit">${editing ? 'SAVE CHANGES' : 'PUBLISH TO STORE'}</button>
         <span data-msg aria-live="polite"></span>
       </form>
@@ -612,6 +616,7 @@ function renderOrdersList(body, orders) {
 
 function renderSettingsTab(body) {
   const s = state.settings;
+  const reopeningParts = localDateTimeParts(s.reopeningAt);
   body.innerHTML = `
     <p class="section-label">SERVICE AVAILABILITY</p>
     <div class="settings-grid">
@@ -642,14 +647,17 @@ function renderSettingsTab(body) {
     </div>
     <div class="field reopening-setting">
       <label for="reopening-at">ESTIMATED REOPENING DATE AND TIME</label>
-      <input id="reopening-at" type="datetime-local" value="${esc(localDateTimeValue(s.reopeningAt))}"/>
-      <span>Shown to visitors while the whole site is offline. Leave blank if you do not have an estimate.</span>
+      <div class="reopening-date-time">
+        <label for="reopening-date">DATE<input id="reopening-date" type="date" min="${localDateValue(new Date())}" value="${esc(reopeningParts.date)}"/></label>
+        <label for="reopening-time">TIME<input id="reopening-time" type="time" step="60" value="${esc(reopeningParts.time)}"/></label>
+      </div>
+      <span>Use the date picker and time selector. Visitors see the countdown and this estimate in their local time. Leave both blank if you do not have an estimate.</span>
     </div>
     <p class="email-alert-setting">
       Email alerts: <strong>${s.emailNotificationsEnabled ? 'CONFIGURED' : 'NOT CONFIGURED'}</strong>
       ${s.emailNotificationsEnabled
         ? ' Visitors can subscribe for one email when you bring the site back online.'
-        : ' Configure SMTP on the server to collect addresses and send reopening alerts.'}
+        : ' Visitor emails can be saved, but configure SMTP on the server before taking the site offline so reopening alerts can be delivered.'}
     </p>
     <div class="save-row">
       <button class="btn-primary" id="save-settings">SAVE CHANGES</button>
@@ -662,8 +670,24 @@ function renderSettingsTab(body) {
     const settings = Object.fromEntries(
       [...document.querySelectorAll('[data-setting]')].map(i => [i.dataset.setting, i.checked])
     );
-    const reopeningAt = document.getElementById('reopening-at').value;
-    settings.reopeningAt = reopeningAt ? new Date(reopeningAt).toISOString() : '';
+    const reopeningDate = document.getElementById('reopening-date').value;
+    const reopeningTime = document.getElementById('reopening-time').value;
+    if (Boolean(reopeningDate) !== Boolean(reopeningTime)) {
+      msg('Choose both a reopening date and time, or leave both blank.');
+      btn.disabled = false;
+      return;
+    }
+    if (reopeningDate) {
+      const reopeningAt = new Date(`${reopeningDate}T${reopeningTime}`);
+      if (Number.isNaN(reopeningAt.getTime()) || reopeningAt.getTime() <= Date.now()) {
+        msg('Estimated reopening must be a future date and time.');
+        btn.disabled = false;
+        return;
+      }
+      settings.reopeningAt = reopeningAt.toISOString();
+    } else {
+      settings.reopeningAt = '';
+    }
     try {
       const res = await fetch(`${API}/settings`, {
         method: 'PUT',
