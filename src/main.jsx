@@ -300,7 +300,7 @@ function CheckoutPage({ items, total, onBack, onOrderPlaced }) {
 }
 
 /* â”€â”€â”€ CART DRAWER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-function Cart({ items, total, onClose, onCheckout, onSetSize }) {
+function Cart({ items, total, onClose, onCheckout, onSetSize, onViewProduct }) {
   return (
     <>
       <div className="shade" onClick={onClose} />
@@ -312,7 +312,23 @@ function Cart({ items, total, onClose, onCheckout, onSetSize }) {
         {items.length
           ? items.map(it => (
             <div className="cart-row" key={`${it.id}-${it.size || ''}`}>
-              <span>PRODUCTS YOU ADDED{it.sizes?.length ? <select aria-label={`Choose size for ${it.name}`} value={it.size || ''} onChange={event => onSetSize(it.id, it.size || '', event.target.value)}><option value=''>SELECT SIZE</option>{it.sizes.map(size => <option key={size} value={size}>{size}</option>)}</select> : null}{it.size && <small>SIZE: {it.size}</small>}</span>
+              <div className="cart-row-content">
+                <span>PRODUCTS YOU ADDED</span>
+                <a
+                  className="cart-product-details"
+                  href={`/product/${encodeURIComponent(it.id)}`}
+                  aria-label={`View details for ${it.name}`}
+                  onClick={event => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                    event.preventDefault();
+                    onViewProduct(it);
+                  }}
+                >
+                  VIEW PRODUCT DETAILS
+                </a>
+                {it.sizes?.length ? <select aria-label={`Choose size for ${it.name}`} value={it.size || ''} onChange={event => onSetSize(it.id, it.size || '', event.target.value)}><option value=''>SELECT SIZE</option>{it.sizes.map(size => <option key={size} value={size}>{size}</option>)}</select> : null}
+                {it.size && <small>SIZE: {it.size}</small>}
+              </div>
             </div>
           ))
           : <p className="empty">Your cart is empty.</p>}
@@ -746,6 +762,11 @@ export default function App() {
     window.scrollTo({ top: 0 });
   }
 
+  function viewCartProduct(product) {
+    setCartOpen(false);
+    openProduct(product);
+  }
+
   if (!settingsLoaded) {
     return (
       <div className="app dark">
@@ -891,7 +912,7 @@ export default function App() {
       {!settings.siteOffline && <SiteFooter tab={tab} onNavigate={navigate} />}
 
       {/* CART */}
-      {cartOpen && !settings.siteOffline && <Cart items={cart} total={total} onClose={() => setCartOpen(false)} onCheckout={orderCart} onSetSize={setCartSize} />}
+      {cartOpen && !settings.siteOffline && <Cart items={cart} total={total} onClose={() => setCartOpen(false)} onCheckout={orderCart} onSetSize={setCartSize} onViewProduct={viewCartProduct} />}
 
     </div>
   );

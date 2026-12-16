@@ -833,6 +833,10 @@ button, a, input { -webkit-tap-highlight-color: transparent; }
 .drawer-head, .drawer-foot > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .drawer-foot { display: grid; gap: 16px; margin-top: auto; padding-top: 24px; }
 .cart-row { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.cart-row-content { display: grid; justify-items: start; gap: 6px; }
+.cart-product-details { display: inline-flex; min-height: 32px; align-items: center; color: #FF3E3E; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-decoration: underline; text-underline-offset: 3px; }
+.cart-product-details:hover { color: #D92F2F; }
+.cart-product-details:focus-visible { outline: 2px solid #FF3E3E; outline-offset: 3px; }
 .checkout { z-index: 70; overflow-y: auto; background: #f2f0eb; color: #0a0a0a; }
 .checkout-items { display: grid; gap: 12px; }
 .checkout-item { padding: 12px; border: 1px solid #d5d3cf; border-radius: 10px; background: #fff; }
