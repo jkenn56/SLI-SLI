@@ -760,7 +760,7 @@ export default function App() {
 
   return (
     <div className={`app ${dark ? 'dark' : 'light'}${route.kind === 'product' ? ' product-route' : ''}${settings.siteOffline ? ' site-offline' : ''}`}>
-      <video
+      {!settings.siteOffline && <video
           className={`site-background-video is-visible${scrolled ? ' is-blurred' : ''}`}
           key={dark ? 'dark-background' : 'light-background'}
           src={dark ? darkBackgroundUrl : lightBackgroundUrl}
@@ -771,7 +771,7 @@ export default function App() {
           preload="metadata"
           aria-hidden="true"
           tabIndex={-1}
-        />
+        />}
       {!settings.siteOffline && intro && <Intro onDone={() => setIntro(false)} />}
 
       {/* NAV */}
@@ -859,6 +859,17 @@ export default function App() {
       {/* OFFLINE - WHOLE SITE */}
       {settings.siteOffline && (
         <main className="offline-screen">
+          <div className="offline-video-frame" aria-hidden="true">
+            <video
+              key={dark ? 'dark-offline-background' : 'light-offline-background'}
+              src={dark ? darkBackgroundUrl : lightBackgroundUrl}
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="metadata"
+            />
+          </div>
           <div className="offline-card">
             <p className="offline-message">The store will reopen for the next drop.</p>
             <ReopeningCountdown reopeningAt={settings.reopeningAt} />
