@@ -3,6 +3,7 @@ export default {
     {
       "id": "product-1791492373569",
       "name": "Photo 9",
+      "sizes": ["S", "M"],
       "price": 1,
       "stock": 0,
       "tag": "DROP",
@@ -12,6 +13,7 @@ export default {
     {
       "id": "product-1791492373535",
       "name": "Photo 8",
+      "sizes": ["S", "M"],
       "price": 1,
       "stock": 0,
       "tag": "DROP",
@@ -21,6 +23,7 @@ export default {
     {
       "id": "product-1791492373487",
       "name": "Photo 7",
+      "sizes": ["S", "M"],
       "price": 1,
       "stock": 0,
       "tag": "DROP",
@@ -48,6 +51,7 @@ export default {
     {
       "id": "product-1790797955758",
       "name": "Signal Red Tee",
+      "sizes": ["S", "M"],
       "price": 18000,
       "stock": 29,
       "tag": "NEW",
@@ -57,6 +61,7 @@ export default {
     {
       "id": "product-1790797954869",
       "name": "SLI Heavyweight Hoodie",
+      "sizes": ["S", "M"],
       "price": 45000,
       "stock": 10,
       "tag": "DROP",

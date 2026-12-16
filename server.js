@@ -24,6 +24,13 @@ const blobDataConfigured = hasBlobWriteToken || Boolean(process.env.BLOB_STORE_I
 const catalogBlobPath = 'sli-benshii/catalog.json';
 const settingsBlobPath = 'sli-benshii/settings.json';
 const subscribersBlobPath = 'sli-benshii/reopening-subscribers.json.enc';
+const clothingSizeDefaults = new Map([
+  ['product-1791492373569', ['S', 'M']],
+  ['product-1791492373535', ['S', 'M']],
+  ['product-1791492373487', ['S', 'M']],
+  ['product-1790797955758', ['S', 'M']],
+  ['product-1790797954869', ['S', 'M']],
+]);
 const uploadDir = path.join(runtimeDir, 'uploads');
 const FRONTEND_URL = (process.env.FRONTEND_URL || (process.env.VERCEL ? '/' : 'http://localhost:5173')).replace(/\/$/, '') || '/';
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -53,11 +60,28 @@ async function readData() {
     } else {
       raw = fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : seedData;
     }
+    let migratedSizes = false;
     products = Array.isArray(raw.products)
-      ? raw.products.map(product => ({ ...product, sizes: Array.isArray(product.sizes) ? product.sizes : [] }))
+      ? raw.products.map(product => {
+        const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+        const defaults = clothingSizeDefaults.get(product.id);
+        if (defaults && sizes.length === 0) {
+          migratedSizes = true;
+          return { ...product, sizes: defaults };
+        }
+        return { ...product, sizes };
+      })
       : [];
     lastLeague = Array.isArray(raw.league) ? raw.league : [];
     orders = Array.isArray(raw.orders) ? raw.orders : [];
+    if (migratedSizes) {
+      try {
+        await writeData();
+        console.info('Applied and saved S/M availability for existing clothing products.');
+      } catch (error) {
+        console.error('Could not persist clothing size defaults:', error.message);
+      }
+    }
   } catch (error) {
     console.error('Could not load saved catalog:', error.message);
     products = Array.isArray(seedData.products) ? seedData.products : [];

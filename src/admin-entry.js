@@ -247,7 +247,7 @@ function renderStoreTab(body) {
         <div class="field"><label>FOUR PRODUCT PHOTOS ${editing ? '(SELECT ALL 4 TO REPLACE)' : '(SELECT ALL 4)'}</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
         <div class="field"><label>PRICE (RWF)</label><input name="price" type="number" min="1" value="${editing ? editing.price : ''}" required/></div>
-        <div class="field"><label>AVAILABLE SIZES</label><span class="size-availability-help">Check the sizes in stock. Unchecked clothing sizes appear crossed out on the product page.</span><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="custom-size-row"><input id="custom-size-input" type="text" maxlength="32" placeholder="Custom size"/><button type="button" class="row-btn" id="add-custom-size">ADD SIZE</button></div><div class="admin-custom-sizes" id="custom-size-tags"></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
+        <div class="field"><label>AVAILABLE SIZES</label><span class="size-availability-help">Choose the sizes in stock. These are saved with the product and shown to customers; unavailable clothing sizes appear crossed out.</span><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="size-preset-row"><button type="button" class="row-btn" id="set-sm-sizes">SET SMALL + MEDIUM</button></div><div class="custom-size-row"><input id="custom-size-input" type="text" maxlength="32" placeholder="Custom size"/><button type="button" class="row-btn" id="add-custom-size">ADD SIZE</button></div><div class="admin-custom-sizes" id="custom-size-tags"></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
         <button class="btn-primary" type="submit">${editing ? 'SAVE CHANGES' : 'PUBLISH TO STORE'}</button>
         <span data-msg aria-live="polite"></span>
       </form>
@@ -265,6 +265,7 @@ function renderStoreTab(body) {
             <div class="product-row-info">
               <strong>${esc(p.name)}</strong>
               <span class="admin-price">RWF ${Number(p.price).toLocaleString()}</span>
+              <span class="product-size-summary">AVAILABLE SIZES: ${Array.isArray(p.sizes) && p.sizes.length ? p.sizes.map(esc).join(', ') : 'NONE SET'}</span>
               <div class="row-actions">
                 <button class="row-btn" data-edit="${p.id}">EDIT</button>
                 <button class="row-btn danger" data-delete="${p.id}">DELETE</button>
@@ -287,6 +288,10 @@ function renderStoreTab(body) {
     document.getElementById('custom-size-tags').innerHTML = [...customSizes].map(size => `<button type="button" class="row-btn" data-remove-size="${esc(size)}">${esc(size)} REMOVE</button>`).join('');
   };
   document.querySelectorAll('[name="size-choice"]').forEach(input => input.addEventListener('change', refreshSizes));
+  document.getElementById('set-sm-sizes').addEventListener('click', () => {
+    document.querySelectorAll('[name="size-choice"]').forEach(input => { input.checked = ['S', 'M'].includes(input.value); });
+    refreshSizes();
+  });
   document.getElementById('add-custom-size').addEventListener('click', () => {
     const input = document.getElementById('custom-size-input'); const value = input.value.trim();
     if (!value) return;

@@ -2,7 +2,7 @@
 
 The React storefront builds into `public/`; the Express app in `server.js` serves the storefront, API, and admin page from the same project.
 
-Products can list in-stock sizes in the admin product editor. For clothing, selecting any standard size (XS–XXL) displays all six choices on the product page and crosses out the sizes not selected as available. Items without sizes remain size-free. **Buy Now** and **Add to cart** use the site's checkout.
+Products can list in-stock sizes in the admin product editor. Use **SET SMALL + MEDIUM** for those common sizes, or select individual standard/custom sizes. These choices are saved with each product; for clothing, selecting any standard size (XS–XXL) displays all six choices on the product page and crosses out the sizes not selected as available. Items without sizes remain size-free. **Buy Now** and **Add to cart** use the site's checkout.
 
 When the admin takes the whole site offline, visitors see the reopening countdown, estimate, and email sign-up. Set a future date and time in the admin **Settings** tab; the date and time use the admin device's local timezone. Reopening emails are sent when the site is switched back online. Configure SMTP before relying on delivery.
 
