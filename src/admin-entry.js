@@ -232,6 +232,33 @@ function cancelEdit() {
   renderTab();
 }
 
+async function setProductSoldOut(product, soldOut) {
+  let stock = 0;
+  if (!soldOut) {
+    const quantity = window.prompt('Enter the quantity now in stock:', '1');
+    if (quantity === null) return;
+    stock = Number(quantity);
+    if (!Number.isSafeInteger(stock) || stock < 1) {
+      msg('Enter a whole-number quantity of at least 1.');
+      return;
+    }
+  }
+  try {
+    const response = await fetch(`${API}/products/${encodeURIComponent(product.id)}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stock }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || 'Could not update stock.');
+    state.products = state.products.map(item => item.id === product.id ? data : item);
+    msg(soldOut ? 'Product marked sold out.' : 'Product marked available.', 'ok');
+    renderTab();
+  } catch (error) {
+    msg(error.message);
+  }
+}
+
 /* ── STORE TAB ── */
 function renderStoreTab(body) {
   const editing = state.editing?.type === 'product' ? state.products.find(p => p.id === state.editing.id) : null;
@@ -247,8 +274,8 @@ function renderStoreTab(body) {
         <div class="field"><label>PRODUCT PHOTOS (${editing ? '1–4 TO REPLACE' : '1–4 PHOTOS'})</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
         <div class="field"><label>PRICE (RWF)</label><input name="price" type="number" min="1" value="${editing ? editing.price : ''}" required/></div>
-        <div class="field"><label for="product-stock">QUANTITY IN STOCK</label><input id="product-stock" name="stock" type="number" min="0" step="1" value="${editing?.stock ?? ''}" required/><label class="stock-toggle"><input id="product-sold-out" type="checkbox" ${editing?.stock === 0 ? 'checked' : ''}/><span>MARK AS SOLD OUT</span></label><span class="size-availability-help">Orders reduce stock automatically. Check to sell out now; uncheck and enter a positive quantity to make it available again.</span></div>
-        <div class="field"><label>AVAILABLE SIZES</label><span class="size-availability-help">Choose the sizes in stock. These are saved with the product and shown to customers; unavailable clothing sizes appear crossed out.</span><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="size-preset-row"><button type="button" class="row-btn" id="set-sm-sizes">SET SMALL + MEDIUM</button></div><div class="custom-size-row"><input id="custom-size-input" type="text" maxlength="32" placeholder="Custom size"/><button type="button" class="row-btn" id="add-custom-size">ADD SIZE</button></div><div class="admin-custom-sizes" id="custom-size-tags"></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
+        <div class="field"><label for="product-stock">QUANTITY IN STOCK</label><input id="product-stock" name="stock" type="number" min="0" step="1" value="${editing?.stock ?? ''}" required/><span class="size-availability-help">Orders reduce stock automatically.</span></div>
+        <div class="field"><label>AVAILABLE SIZES</label><span class="size-availability-help">Choose the sizes in stock. These are saved with the product and shown to customers; unavailable clothing sizes appear crossed out.</span><div class="admin-size-options">${['XS','S','M','L','XL','XXL','One size'].map(size => `<label><input type="checkbox" name="size-choice" value="${size}" ${(editing?.sizes || []).includes(size) ? 'checked' : ''}/><span>${size}</span></label>`).join('')}</div><div class="size-preset-row"><button type="button" class="row-btn" id="set-sm-sizes">SET SMALL + MEDIUM</button></div><input type="hidden" name="sizes" id="product-sizes" value="${esc(JSON.stringify(editing?.sizes || []))}"/></div>
         <button class="btn-primary" type="submit">${editing ? 'SAVE CHANGES' : 'PUBLISH TO STORE'}</button>
         <span data-msg aria-live="polite"></span>
       </form>
@@ -272,6 +299,7 @@ function renderStoreTab(body) {
               <span class="product-size-summary">AVAILABLE SIZES: ${Array.isArray(p.sizes) && p.sizes.length ? p.sizes.map(esc).join(', ') : 'NONE SET'}</span>
               <div class="row-actions">
                 <button class="row-btn" data-edit="${p.id}">EDIT</button>
+                <button class="row-btn${p.stock === 0 ? '' : ' danger'}" data-stock="${p.id}" data-sold-out="${p.stock === 0 ? 'false' : 'true'}">${p.stock === 0 ? 'MARK AVAILABLE' : 'MARK SOLD OUT'}</button>
                 <button class="row-btn danger" data-delete="${p.id}">DELETE</button>
               </div>
             </div>
@@ -284,34 +312,15 @@ function renderStoreTab(body) {
       </div>`}`;
 
   const sizeInput = document.getElementById('product-sizes');
-  const stockInput = document.getElementById('product-stock');
-  const soldOutInput = document.getElementById('product-sold-out');
-  soldOutInput.addEventListener('change', () => {
-    if (soldOutInput.checked) stockInput.value = '0';
-    else if (stockInput.value === '0') stockInput.value = '';
-  });
-  stockInput.addEventListener('input', () => {
-    soldOutInput.checked = stockInput.value === '0';
-  });
-  const customSizes = new Set((editing?.sizes || []).filter(size => !['XS','S','M','L','XL','XXL','One size'].includes(size)));
   const refreshSizes = () => {
     const selected = [...document.querySelectorAll('[name="size-choice"]:checked')].map(input => input.value);
-    const values = [...new Set([...selected, ...customSizes])];
+    const values = [...new Set(selected)];
     sizeInput.value = JSON.stringify(values);
-    document.getElementById('custom-size-tags').innerHTML = [...customSizes].map(size => `<button type="button" class="row-btn" data-remove-size="${esc(size)}">${esc(size)} REMOVE</button>`).join('');
   };
   document.querySelectorAll('[name="size-choice"]').forEach(input => input.addEventListener('change', refreshSizes));
   document.getElementById('set-sm-sizes').addEventListener('click', () => {
     document.querySelectorAll('[name="size-choice"]').forEach(input => { input.checked = ['S', 'M'].includes(input.value); });
     refreshSizes();
-  });
-  document.getElementById('add-custom-size').addEventListener('click', () => {
-    const input = document.getElementById('custom-size-input'); const value = input.value.trim();
-    if (!value) return;
-    customSizes.add(value); input.value = ''; refreshSizes();
-  });
-  document.getElementById('custom-size-tags').addEventListener('click', event => {
-    const button = event.target.closest('[data-remove-size]'); if (button) { customSizes.delete(button.dataset.removeSize); refreshSizes(); }
   });
   refreshSizes();
   if (editing) document.querySelector('[data-cancel-edit]').addEventListener('click', cancelEdit);
@@ -320,8 +329,13 @@ function renderStoreTab(body) {
   if (list) list.addEventListener('click', e => {
     const editBtn = e.target.closest('[data-edit]');
     const delBtn = e.target.closest('[data-delete]');
+    const stockBtn = e.target.closest('[data-stock]');
     if (editBtn) return startEdit('product', editBtn.dataset.edit);
     if (delBtn) return deleteItem('product', delBtn.dataset.delete);
+    if (stockBtn) {
+      const product = state.products.find(item => item.id === stockBtn.dataset.stock);
+      if (product) return setProductSoldOut(product, stockBtn.dataset.soldOut === 'true');
+    }
   });
   body.querySelector('[data-delete-all-products]')?.addEventListener('click', async () => {
     if (!confirm('Delete every published product? This cannot be undone.')) return;
