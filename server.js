@@ -690,7 +690,7 @@ app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlob
   if (uploadedPhotos.length > 0 || photoUrls.length > 0) {
     const oldPhotos = new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean));
     oldPhotos.forEach(safeUnlink);
-    product.photos = photoUrls.length === 4 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`);
+    product.photos = photoUrls.length > 0 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`);
     product.photoUrl = product.photos[0];
     product.sourceName = req.body.sourceName || uploadedPhotos[0]?.originalname || '';
   }

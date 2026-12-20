@@ -242,7 +242,7 @@ function renderStoreTab(body) {
       ${editing ? `<button class="cancel-edit" data-cancel-edit>← CANCEL EDIT</button>` : ''}
       <p class="kicker">${editing ? 'EDIT PRODUCT' : 'UPLOAD PRODUCT'}</p>
       <h3>${editing ? esc(editing.name) : 'Add to SLI-Store'}</h3>
-      ${editing ? `<div class="product-edit-gallery" aria-label="Current product photos">${(Array.isArray(editing.photos) && editing.photos.length ? editing.photos : [editing.photoUrl].filter(Boolean)).slice(0, 4).map((photo, index) => `<figure><img src="${mediaUrl(photo)}" alt="${esc(editing.name)} photo ${index + 1}"/><figcaption>PHOTO ${index + 1}</figcaption></figure>`).join('')}</div><p class="photo-help">Saved gallery photos. Select four images below to replace this gallery.</p>` : ''}
+      ${editing ? `<div class="product-edit-gallery" aria-label="Current product photos">${(Array.isArray(editing.photos) && editing.photos.length ? editing.photos : [editing.photoUrl].filter(Boolean)).slice(0, 4).map((photo, index) => `<figure><img src="${mediaUrl(photo)}" alt="${esc(editing.name)} photo ${index + 1}"/><figcaption>PHOTO ${index + 1}</figcaption></figure>`).join('')}</div><p class="photo-help">Saved gallery photos. Select 1 to 4 images below to replace this gallery.</p>` : ''}
       <form id="store-form">
         <div class="field"><label>PRODUCT PHOTOS (${editing ? '1–4 TO REPLACE' : '1–4 PHOTOS'})</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
