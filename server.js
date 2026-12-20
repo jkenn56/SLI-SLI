@@ -24,6 +24,7 @@ const blobDataConfigured = hasBlobWriteToken || Boolean(process.env.BLOB_STORE_I
 const catalogBlobPath = 'sli-benshii/catalog.json';
 const settingsBlobPath = 'sli-benshii/settings.json';
 const subscribersBlobPath = 'sli-benshii/reopening-subscribers.json.enc';
+const ordersBlobPath = 'sli-benshii/orders.json';
 const clothingSizeDefaults = new Map([
   ['product-1791492373569', ['S', 'M']],
   ['product-1791492373535', ['S', 'M']],
@@ -59,6 +60,20 @@ async function readData() {
           : seedData;
     } else {
       raw = fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : seedData;
+    }
+    if (isVercel && blobDataConfigured) {
+      try {
+        const storedOrders = await getBlob(ordersBlobPath, { access: 'public' });
+        orders = storedOrders?.stream ? await new Response(storedOrders.stream).json() : [];
+        if (!Array.isArray(orders)) orders = [];
+      } catch (error) {
+        if (error.status !== 404 && error.statusCode !== 404 && error.code !== 'blob_not_found') {
+          console.error('Could not load saved orders:', error.message);
+        }
+        orders = [];
+      }
+    } else {
+      orders = Array.isArray(raw.orders) ? raw.orders : [];
     }
     let migratedSizes = false;
     products = Array.isArray(raw.products)
@@ -103,6 +118,13 @@ async function writeData() {
       addRandomSuffix: false,
       contentType: 'application/json',
       cacheControlMaxAge: 60,
+    });
+    await putBlob(ordersBlobPath, JSON.stringify(orders), {
+      access: 'public',
+      allowOverwrite: true,
+      addRandomSuffix: false,
+      contentType: 'application/json',
+      cacheControlMaxAge: 0,
     });
     return;
   }
@@ -613,9 +635,13 @@ app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobCli
     return res.status(400).json({ message: 'Enter a whole-number quantity in stock (0 or more).' });
   }
   if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
-  if (uploadedPhotos.length !== 4 && photoUrls.length !== 4) {
+  if (uploadedPhotos.length < 1 && photoUrls.length < 1) {
     discardUploadedFiles(uploadedPhotos);
-    return res.status(400).json({ message: 'Upload all 4 product photos to publish this product.' });
+    return res.status(400).json({ message: 'Upload at least 1 product photo.' });
+  }
+  if ((uploadedPhotos.length && uploadedPhotos.length > 4) || (photoUrls.length && photoUrls.length > 4)) {
+    discardUploadedFiles(uploadedPhotos);
+    return res.status(400).json({ message: 'Upload no more than 4 product photos.' });
   }
 
   const sourceName = uploadedPhotos[0]?.originalname || '';
@@ -634,7 +660,7 @@ app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobCli
     stock,
     tag: tag || 'DROP',
     photoUrl: photoUrls[0] || `/uploads/products/${uploadedPhotos[0].filename}`,
-    photos: photoUrls.length === 4 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
+    photos: photoUrls.length > 0 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
     sourceName: req.body.sourceName || sourceName,
   };
 
@@ -657,11 +683,11 @@ app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlob
   }
   if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
 
-  if ((uploadedPhotos.length && uploadedPhotos.length !== 4) || (photoUrls.length && photoUrls.length !== 4)) {
+  if ((uploadedPhotos.length && (uploadedPhotos.length < 1 || uploadedPhotos.length > 4)) || (photoUrls.length && (photoUrls.length < 1 || photoUrls.length > 4))) {
     discardUploadedFiles(uploadedPhotos);
-    return res.status(400).json({ message: 'When replacing product photos, upload all 4 photos together.' });
+    return res.status(400).json({ message: 'Choose between 1 and 4 photos when replacing the gallery.' });
   }
-  if (uploadedPhotos.length === 4 || photoUrls.length === 4) {
+  if (uploadedPhotos.length > 0 || photoUrls.length > 0) {
     const oldPhotos = new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean));
     oldPhotos.forEach(safeUnlink);
     product.photos = photoUrls.length === 4 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`);
@@ -685,6 +711,14 @@ app.delete('/api/products/:id', requireAdmin, requirePersistentStorage, (req, re
   const [removed] = products.splice(idx, 1);
   new Set([removed.photoUrl, ...(Array.isArray(removed.photos) ? removed.photos : [])].filter(Boolean)).forEach(safeUnlink);
   return commitData(res, { success: true });
+});
+
+app.delete('/api/products', requireAdmin, requirePersistentStorage, (req, res) => {
+  for (const product of products) {
+    new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean)).forEach(safeUnlink);
+  }
+  products = [];
+  return commitData(res, { success: true, deleted: true });
 });
 
 app.get('/api/last-league', (req, res) => {

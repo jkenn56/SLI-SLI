@@ -244,7 +244,7 @@ function renderStoreTab(body) {
       <h3>${editing ? esc(editing.name) : 'Add to SLI-Store'}</h3>
       ${editing ? `<div class="product-edit-gallery" aria-label="Current product photos">${(Array.isArray(editing.photos) && editing.photos.length ? editing.photos : [editing.photoUrl].filter(Boolean)).slice(0, 4).map((photo, index) => `<figure><img src="${mediaUrl(photo)}" alt="${esc(editing.name)} photo ${index + 1}"/><figcaption>PHOTO ${index + 1}</figcaption></figure>`).join('')}</div><p class="photo-help">Saved gallery photos. Select four images below to replace this gallery.</p>` : ''}
       <form id="store-form">
-        <div class="field"><label>FOUR PRODUCT PHOTOS ${editing ? '(SELECT ALL 4 TO REPLACE)' : '(SELECT ALL 4)'}</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
+        <div class="field"><label>PRODUCT PHOTOS (${editing ? '1–4 TO REPLACE' : '1–4 PHOTOS'})</label><input name="photos" type="file" accept="image/*" multiple ${editing ? '' : 'required'}/></div>
         <div class="field"><label>PRODUCT NAME</label><input name="name" value="${esc(editing?.name || '')}" placeholder="Product name" required/></div>
         <div class="field"><label>PRICE (RWF)</label><input name="price" type="number" min="1" value="${editing ? editing.price : ''}" required/></div>
         <div class="field"><label for="product-stock">QUANTITY IN STOCK</label><input id="product-stock" name="stock" type="number" min="0" step="1" value="${editing?.stock ?? ''}" required/><label class="stock-toggle"><input id="product-sold-out" type="checkbox" ${editing?.stock === 0 ? 'checked' : ''}/><span>MARK AS SOLD OUT</span></label><span class="size-availability-help">Orders reduce stock automatically. Check to sell out now; uncheck and enter a positive quantity to make it available again.</span></div>
@@ -253,7 +253,7 @@ function renderStoreTab(body) {
         <span data-msg aria-live="polite"></span>
       </form>
     </div>
-    <p class="section-label">PUBLISHED PRODUCTS (${state.products.length})</p>
+    <p class="section-label">PUBLISHED PRODUCTS (${state.products.length})${state.products.length ? ' <button class="row-btn delete-all-products" type="button" data-delete-all-products>DELETE ALL PRODUCTS</button>' : ''}</p>
     ${state.products.length ? `
       <div class="product-list" data-list="product">
         ${state.products.map(p => {
@@ -323,14 +323,31 @@ function renderStoreTab(body) {
     if (editBtn) return startEdit('product', editBtn.dataset.edit);
     if (delBtn) return deleteItem('product', delBtn.dataset.delete);
   });
+  body.querySelector('[data-delete-all-products]')?.addEventListener('click', async () => {
+    if (!confirm('Delete every published product? This cannot be undone.')) return;
+    try {
+      const response = await fetch(`${API}/products`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not delete products.');
+      state.products = [];
+      state.editing = null;
+      msg('All products deleted.', 'ok');
+      renderTab();
+    } catch (error) {
+      msg(error.message);
+    }
+  });
 
   document.getElementById('store-form').addEventListener('submit', async e => {
     e.preventDefault();
     const btn = e.currentTarget.querySelector('button');
     btn.disabled = true;
     const selectedPhotos = e.currentTarget.elements.photos.files;
-    if ((!editing && selectedPhotos.length !== 4) || (editing && selectedPhotos.length !== 0 && selectedPhotos.length !== 4)) {
-      msg(editing ? 'Choose exactly 4 photos to replace the current gallery.' : 'Choose exactly 4 product photos.');
+    if ((!editing && (selectedPhotos.length < 1 || selectedPhotos.length > 4)) || (editing && selectedPhotos.length > 4)) {
+      msg(editing ? 'Choose between 1 and 4 photos to replace the current gallery.' : 'Choose between 1 and 4 product photos.');
       btn.disabled = false;
       return;
     }
