@@ -52,7 +52,7 @@ async function readData() {
   try {
     let raw;
     if (isVercel && blobDataConfigured) {
-      const stored = await getBlob(catalogBlobPath, { access: 'public' });
+      const stored = await getBlob(catalogBlobPath, { access: 'public', useCache: false });
       raw = stored?.stream
         ? await new Response(stored.stream).json()
         : fs.existsSync(path.join(__dirname, 'data.json'))
@@ -63,14 +63,14 @@ async function readData() {
     }
     if (isVercel && blobDataConfigured) {
       try {
-        const storedOrders = await getBlob(ordersBlobPath, { access: 'public' });
-        orders = storedOrders?.stream ? await new Response(storedOrders.stream).json() : [];
-        if (!Array.isArray(orders)) orders = [];
+        const storedOrders = await getBlob(ordersBlobPath, { access: 'public', useCache: false });
+        const loadedOrders = storedOrders?.stream ? await new Response(storedOrders.stream).json() : [];
+        orders = Array.isArray(loadedOrders) ? loadedOrders : [];
       } catch (error) {
         if (error.status !== 404 && error.statusCode !== 404 && error.code !== 'blob_not_found') {
           console.error('Could not load saved orders:', error.message);
         }
-        orders = [];
+        orders = Array.isArray(raw.orders) ? raw.orders : [];
       }
     } else {
       orders = Array.isArray(raw.orders) ? raw.orders : [];
@@ -88,7 +88,6 @@ async function readData() {
       })
       : [];
     lastLeague = Array.isArray(raw.league) ? raw.league : [];
-    orders = Array.isArray(raw.orders) ? raw.orders : [];
     if (migratedSizes) {
       try {
         await writeData();
@@ -117,7 +116,7 @@ async function writeData() {
       allowOverwrite: true,
       addRandomSuffix: false,
       contentType: 'application/json',
-      cacheControlMaxAge: 60,
+      cacheControlMaxAge: 0,
     });
     await putBlob(ordersBlobPath, JSON.stringify(orders), {
       access: 'public',
@@ -133,15 +132,27 @@ async function writeData() {
 
 async function commitData(res, payload, status = 200) {
   try {
-    await writeData();
-    return res.status(status).json(payload);
+    return await withDataWriteLock(async () => {
+      await readData();
+      const result = typeof payload === 'function' ? await payload() : { body: payload, status };
+      if (result?.error) return res.status(result.error.status || 400).json({ message: result.error.message || 'Could not save changes.' });
+      await writeData();
+      return res.status(result?.status ?? status).json(result?.body ?? payload);
+    });
   } catch (error) {
-    await readData();
+    try { await readData(); } catch (_) {}
     return res.status(error.status || 500).json({ message: error.message || 'Could not save changes.' });
   }
 }
 
-const dataReady = readData();
+let dataReady = readData();
+let dataWriteLock = Promise.resolve();
+
+async function withDataWriteLock(task) {
+  const run = dataWriteLock.then(task, task);
+  dataWriteLock = run.catch(() => {});
+  return run;
+}
 
 function safeUnlink(relUrl) {
   try {
@@ -645,63 +656,72 @@ app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobCli
   }
 
   const sourceName = uploadedPhotos[0]?.originalname || '';
-  const duplicate = products.find((item) => item.name === name && item.price === (Number(price) || 0) && JSON.stringify(item.sizes || []) === JSON.stringify(sizes) && item.sourceName === sourceName);
-  if (duplicate) {
-    discardUploadedFiles(uploadedPhotos);
-    const { description, ...safeDuplicate } = duplicate;
-    return res.status(200).json({ ...safeDuplicate, sizes: Array.isArray(safeDuplicate.sizes) ? safeDuplicate.sizes : [], fullDescription: safeDuplicate.fullDescription || '' });
-  }
+  return commitData(res, () => {
+    const duplicate = products.find((item) => item.name === name && item.price === (Number(price) || 0) && JSON.stringify(item.sizes || []) === JSON.stringify(sizes) && item.sourceName === sourceName);
+    if (duplicate) {
+      discardUploadedFiles(uploadedPhotos);
+      const { description, ...safeDuplicate } = duplicate;
+      return { status: 200, body: { ...safeDuplicate, sizes: Array.isArray(safeDuplicate.sizes) ? safeDuplicate.sizes : [], fullDescription: safeDuplicate.fullDescription || '', duplicate: true } };
+    }
 
-  const product = {
-    id: `product-${Date.now()}`,
-    name,
-    sizes,
-    price: Number(price) || 0,
-    stock,
-    tag: tag || 'DROP',
-    photoUrl: photoUrls[0] || `/uploads/products/${uploadedPhotos[0].filename}`,
-    photos: photoUrls.length > 0 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
-    sourceName: req.body.sourceName || sourceName,
-  };
+    const product = {
+      id: `product-${Date.now()}`,
+      name,
+      sizes,
+      price: Number(price) || 0,
+      stock,
+      tag: tag || 'DROP',
+      photoUrl: photoUrls[0] || `/uploads/products/${uploadedPhotos[0].filename}`,
+      photos: photoUrls.length > 0 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`),
+      sourceName: req.body.sourceName || sourceName,
+    };
 
-  products.unshift(product);
-  return commitData(res, { ...product, fullDescription: '' }, 201);
+    products.unshift(product);
+    return { status: 201, body: { ...product, fullDescription: '' } };
+  });
 });
 
 app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadProduct.array('photos', 4), (req, res) => {
-  const product = products.find((p) => p.id === req.params.id);
-  if (!product) return res.status(404).json({ message: 'Product not found.' });
-
   const { name, price, stock: stockInput, tag } = req.body;
   const stock = stockInput === undefined ? undefined : parseStock(stockInput);
   const uploadedPhotos = req.files || [];
   const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && /^https:\/\//i.test(url)) : [];
-  const sizes = parseSizes(req.body.sizes, product.sizes || []);
+
   if (stockInput !== undefined && stock === null) {
     discardUploadedFiles(uploadedPhotos);
     return res.status(400).json({ message: 'Enter a whole-number quantity in stock (0 or more).' });
   }
-  if (!sizes) { discardUploadedFiles(uploadedPhotos); return res.status(400).json({ message: 'Choose valid product sizes.' }); }
 
-  if ((uploadedPhotos.length && (uploadedPhotos.length < 1 || uploadedPhotos.length > 4)) || (photoUrls.length && (photoUrls.length < 1 || photoUrls.length > 4))) {
-    discardUploadedFiles(uploadedPhotos);
-    return res.status(400).json({ message: 'Choose between 1 and 4 photos when replacing the gallery.' });
-  }
-  if (uploadedPhotos.length > 0 || photoUrls.length > 0) {
-    const oldPhotos = new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean));
-    oldPhotos.forEach(safeUnlink);
-    product.photos = photoUrls.length > 0 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`);
-    product.photoUrl = product.photos[0];
-    product.sourceName = req.body.sourceName || uploadedPhotos[0]?.originalname || '';
-  }
-  if (name) product.name = name;
-  if (price !== undefined) product.price = Number(price) || 0;
-  if (stock !== undefined) product.stock = stock;
-  if (tag) product.tag = tag;
-  product.sizes = sizes;
+  return commitData(res, () => {
+    const product = products.find((p) => p.id === req.params.id);
+    if (!product) {
+      discardUploadedFiles(uploadedPhotos);
+      return { error: { status: 404, message: 'Product not found.' } };
+    }
 
-  const { description, ...safeProduct } = product;
-  return commitData(res, { ...safeProduct, sizes: Array.isArray(safeProduct.sizes) ? safeProduct.sizes : [], fullDescription: safeProduct.fullDescription || '' });
+    const sizes = parseSizes(req.body.sizes, product.sizes || []);
+    if (!sizes) { discardUploadedFiles(uploadedPhotos); return { error: { status: 400, message: 'Choose valid product sizes.' } }; }
+
+    if ((uploadedPhotos.length && (uploadedPhotos.length < 1 || uploadedPhotos.length > 4)) || (photoUrls.length && (photoUrls.length < 1 || photoUrls.length > 4))) {
+      discardUploadedFiles(uploadedPhotos);
+      return { error: { status: 400, message: 'Choose between 1 and 4 photos when replacing the gallery.' } };
+    }
+    if (uploadedPhotos.length > 0 || photoUrls.length > 0) {
+      const oldPhotos = new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean));
+      oldPhotos.forEach(safeUnlink);
+      product.photos = photoUrls.length > 0 ? photoUrls : uploadedPhotos.map((file) => `/uploads/products/${file.filename}`);
+      product.photoUrl = product.photos[0];
+      product.sourceName = req.body.sourceName || uploadedPhotos[0]?.originalname || '';
+    }
+    if (name) product.name = name;
+    if (price !== undefined) product.price = Number(price) || 0;
+    if (stock !== undefined) product.stock = stock;
+    if (tag) product.tag = tag;
+    product.sizes = sizes;
+
+    const { description, ...safeProduct } = product;
+    return { status: 200, body: { ...safeProduct, sizes: Array.isArray(safeProduct.sizes) ? safeProduct.sizes : [], fullDescription: safeProduct.fullDescription || '' } };
+  });
 });
 
 app.delete('/api/products/:id', requireAdmin, requirePersistentStorage, (req, res) => {

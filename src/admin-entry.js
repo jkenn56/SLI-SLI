@@ -402,9 +402,10 @@ function renderStoreTab(body) {
         state.editing = null;
         msg('Product updated!', 'ok');
       } else {
-        state.products.unshift(data);
-        e.currentTarget.reset();
-        msg('Product published!', 'ok');
+        const exists = state.products.some(p => p.id === data.id);
+        if (!exists) state.products.unshift(data);
+        form.reset();
+        msg(data.duplicate ? 'Product already exists (no duplicate created).' : 'Product published!', data.duplicate ? 'err' : 'ok');
       }
       renderTab();
     } catch (err) {
@@ -516,7 +517,7 @@ function renderLeagueTab(body) {
         msg('Broadcast updated!', 'ok');
       } else {
         state.league.unshift(data);
-        e.currentTarget.reset();
+        form.reset();
         msg('Broadcast published!', 'ok');
       }
       renderTab();
