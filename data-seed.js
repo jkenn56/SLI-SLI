@@ -1,73 +1,28 @@
 export default {
   "products": [
     {
-      "id": "product-1791492373569",
-      "name": "Photo 9",
-      "sizes": ["S", "M"],
-      "price": 1,
-      "stock": 0,
+      "id": "product-1797972617750",
+      "name": "slii suits",
+      "sizes": ["M", "L", "XL"],
+      "price": 21234,
+      "stock": 23,
       "tag": "DROP",
-      "photoUrl": "/uploads/products/9.jpg",
-      "sourceName": "9.jpg.jpeg"
+      "photoUrl": "/uploads/products/product-1797972617738-90155.jpeg",
+      "photos": ["/uploads/products/product-1797972617738-90155.jpeg"],
+      "sourceName": "download (6).jpeg"
     },
     {
-      "id": "product-1791492373535",
-      "name": "Photo 8",
+      "id": "product-1797877275018",
+      "name": "shii",
       "sizes": ["S", "M"],
-      "price": 1,
-      "stock": 0,
+      "price": 23000,
+      "stock": 12,
       "tag": "DROP",
-      "photoUrl": "/uploads/products/8.jpg",
-      "sourceName": "8.jpg.jpeg"
-    },
-    {
-      "id": "product-1791492373487",
-      "name": "Photo 7",
-      "sizes": ["S", "M"],
-      "price": 1,
-      "stock": 0,
-      "tag": "DROP",
-      "photoUrl": "/uploads/products/7.jpg",
-      "sourceName": "7.jpg.jpeg"
-    },
-    {
-      "id": "product-1790797956417",
-      "name": "Radio Tote Bag",
-      "price": 9000,
-      "stock": 40,
-      "tag": "LIMITED",
-      "photoUrl": "/uploads/products/1.jpg",
-      "sourceName": "1.jpg.jpeg"
-    },
-    {
-      "id": "product-1790797956089",
-      "name": "SLI 6-Panel Cap",
-      "price": 12000,
-      "stock": 25,
-      "tag": "DROP",
-      "photoUrl": "/uploads/products/2.jpg",
-      "sourceName": "2.jpg.jpeg"
-    },
-    {
-      "id": "product-1790797955758",
-      "name": "Signal Red Tee",
-      "sizes": ["S", "M"],
-      "price": 18000,
-      "stock": 29,
-      "tag": "NEW",
-      "photoUrl": "/uploads/products/4.jpg",
-      "sourceName": "4.jpg.jpeg"
-    },
-    {
-      "id": "product-1790797954869",
-      "name": "SLI Heavyweight Hoodie",
-      "sizes": ["S", "M"],
-      "price": 45000,
-      "stock": 10,
-      "tag": "DROP",
-      "photoUrl": "/uploads/products/5a.jpg",
-      "sourceName": "5a.jpg.jpeg"
+      "photoUrl": "/uploads/products/product-1797877274993-82142.jpg",
+      "photos": ["/uploads/products/product-1797877274993-82142.jpg"],
+      "sourceName": "3Q1A9612.jpg"
     }
   ],
-  "league": []
-};
+  "league": [],
+  "orders": []
+}

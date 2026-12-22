@@ -8,6 +8,15 @@ import { get as getBlob, put as putBlob } from '@vercel/blob';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { handleUpload } from '@vercel/blob/client';
 import seedData from './data-seed.js';
+import {
+  dbConfigured,
+  readCatalog,
+  applyStateChange,
+  readSettingsFromDb,
+  writeSettingsToDb,
+  readSubscribersFromDb,
+  writeSubscribersToDb,
+} from './db.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -21,17 +30,12 @@ const runtimeDir = process.env.DATA_DIR || (process.env.VERCEL ? '/tmp/sli-bensh
 const isVercel = Boolean(process.env.VERCEL);
 const hasBlobWriteToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 const blobDataConfigured = hasBlobWriteToken || Boolean(process.env.BLOB_STORE_ID && process.env.VERCEL_OIDC_TOKEN);
+const useMySql = dbConfigured;
 const catalogBlobPath = 'sli-benshii/catalog.json';
 const settingsBlobPath = 'sli-benshii/settings.json';
 const subscribersBlobPath = 'sli-benshii/reopening-subscribers.json.enc';
 const ordersBlobPath = 'sli-benshii/orders.json';
-const clothingSizeDefaults = new Map([
-  ['product-1791492373569', ['S', 'M']],
-  ['product-1791492373535', ['S', 'M']],
-  ['product-1791492373487', ['S', 'M']],
-  ['product-1790797955758', ['S', 'M']],
-  ['product-1790797954869', ['S', 'M']],
-]);
+const clothingSizeDefaults = new Map();
 const uploadDir = path.join(runtimeDir, 'uploads');
 const FRONTEND_URL = (process.env.FRONTEND_URL || (process.env.VERCEL ? '/' : 'http://localhost:5173')).replace(/\/$/, '') || '/';
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -48,63 +52,60 @@ let products = [];
 let lastLeague = [];
 let orders = [];
 
+function applySizeDefaults(items) {
+  return items.map(product => {
+    const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+    const defaults = clothingSizeDefaults.get(product.id);
+    return defaults && sizes.length === 0 ? { ...product, sizes: defaults } : { ...product, sizes };
+  });
+}
+
 async function readData() {
   try {
     let raw;
-    if (isVercel && blobDataConfigured) {
+    let loadedOrders;
+    if (useMySql) {
+      raw = await readCatalog();
+      loadedOrders = raw.orders;
+    } else if (isVercel && blobDataConfigured) {
       const stored = await getBlob(catalogBlobPath, { access: 'public', useCache: false });
       raw = stored?.stream
         ? await new Response(stored.stream).json()
         : fs.existsSync(path.join(__dirname, 'data.json'))
           ? JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'))
           : seedData;
-    } else {
-      raw = fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : seedData;
-    }
-    if (isVercel && blobDataConfigured) {
       try {
         const storedOrders = await getBlob(ordersBlobPath, { access: 'public', useCache: false });
-        const loadedOrders = storedOrders?.stream ? await new Response(storedOrders.stream).json() : [];
-        orders = Array.isArray(loadedOrders) ? loadedOrders : [];
+        const result = storedOrders?.stream ? await new Response(storedOrders.stream).json() : [];
+        loadedOrders = Array.isArray(result) ? result : [];
       } catch (error) {
         if (error.status !== 404 && error.statusCode !== 404 && error.code !== 'blob_not_found') {
           console.error('Could not load saved orders:', error.message);
         }
-        orders = Array.isArray(raw.orders) ? raw.orders : [];
+        loadedOrders = Array.isArray(raw.orders) ? raw.orders : [];
       }
     } else {
-      orders = Array.isArray(raw.orders) ? raw.orders : [];
+      raw = fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : seedData;
+      loadedOrders = Array.isArray(raw.orders) ? raw.orders : [];
     }
-    let migratedSizes = false;
-    products = Array.isArray(raw.products)
-      ? raw.products.map(product => {
-        const sizes = Array.isArray(product.sizes) ? product.sizes : [];
-        const defaults = clothingSizeDefaults.get(product.id);
-        if (defaults && sizes.length === 0) {
-          migratedSizes = true;
-          return { ...product, sizes: defaults };
-        }
-        return { ...product, sizes };
-      })
-      : [];
+    products = applySizeDefaults(Array.isArray(raw.products) ? raw.products : []);
     lastLeague = Array.isArray(raw.league) ? raw.league : [];
-    if (migratedSizes) {
-      try {
-        await writeData();
-        console.info('Applied and saved S/M availability for existing clothing products.');
-      } catch (error) {
-        console.error('Could not persist clothing size defaults:', error.message);
-      }
-    }
+    orders = Array.isArray(loadedOrders) ? loadedOrders : [];
+    return { products, league: lastLeague, orders };
   } catch (error) {
     console.error('Could not load saved catalog:', error.message);
-    products = Array.isArray(seedData.products) ? seedData.products : [];
+    products = applySizeDefaults(Array.isArray(seedData.products) ? seedData.products : []);
     lastLeague = Array.isArray(seedData.league) ? seedData.league : [];
     orders = [];
+    throw error;
   }
 }
 
-async function writeData() {
+async function writeData(before) {
+  if (useMySql) {
+    await applyStateChange(before, { products, league: lastLeague, orders });
+    return;
+  }
   if (isVercel) {
     if (!blobDataConfigured) {
       const error = new Error('Persistent storage is not connected. Connect a public Vercel Blob store and its BLOB_READ_WRITE_TOKEN, then redeploy.');
@@ -134,9 +135,10 @@ async function commitData(res, payload, status = 200) {
   try {
     return await withDataWriteLock(async () => {
       await readData();
+      const before = { products: [...products], league: [...lastLeague], orders: [...orders] };
       const result = typeof payload === 'function' ? await payload() : { body: payload, status };
       if (result?.error) return res.status(result.error.status || 400).json({ message: result.error.message || 'Could not save changes.' });
-      await writeData();
+      await writeData(before);
       return res.status(result?.status ?? status).json(result?.body ?? payload);
     });
   } catch (error) {
@@ -145,7 +147,12 @@ async function commitData(res, payload, status = 200) {
   }
 }
 
-let dataReady = readData();
+let dataReady = readData().catch(error => {
+  console.error('Initial catalog load failed:', error.message);
+  if (useMySql) {
+    console.error('Configure the MySQL database with database.sql and set DB_HOST, DB_USER, DB_PASSWORD, DB_NAME (or DATABASE_URL) in .env.local.');
+  }
+});
 let dataWriteLock = Promise.resolve();
 
 async function withDataWriteLock(task) {
@@ -164,7 +171,7 @@ function safeUnlink(relUrl) {
 const settingsPath = path.join(runtimeDir, 'settings.json');
 const subscribersPath = path.join(runtimeDir, 'reopening-subscribers.json');
 const defaultSettings = { siteOffline: false, storeOffline: false, leagueOffline: false, reopeningAt: '' };
-const reopeningSubscriptionEnabled = !isVercel || (blobDataConfigured && Boolean(JWT_SECRET));
+const reopeningSubscriptionEnabled = useMySql || !isVercel || (blobDataConfigured && Boolean(JWT_SECRET));
 const smtpHost = process.env.SMTP_HOST;
 const smtpPort = process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : 587;
 const smtpFrom = process.env.SMTP_FROM;
@@ -187,6 +194,7 @@ const mailer = mailerConfigured ? nodemailer.createTransport({
 
 async function readSettings() {
   try {
+    if (useMySql) return await readSettingsFromDb(defaultSettings);
     if (isVercel && blobDataConfigured) {
       const stored = await getBlob(settingsBlobPath, { access: 'public' });
       return stored?.stream ? { ...defaultSettings, ...await new Response(stored.stream).json() } : { ...defaultSettings };
@@ -198,6 +206,10 @@ async function readSettings() {
 }
 
 async function writeSettings(settings) {
+  if (useMySql) {
+    await writeSettingsToDb(settings);
+    return;
+  }
   if (isVercel) {
     if (!blobDataConfigured) {
       const error = new Error('Persistent storage is not connected. Connect Vercel Blob, then redeploy.');
@@ -226,6 +238,7 @@ function parseSubscriberList(raw) {
 }
 
 async function readSubscribers() {
+  if (useMySql) return readSubscribersFromDb();
   if (isVercel) {
     let stored;
     try {
@@ -254,6 +267,10 @@ async function readSubscribers() {
 }
 
 async function writeSubscribers(subscribers) {
+  if (useMySql) {
+    await writeSubscribersToDb(subscribers);
+    return;
+  }
   if (isVercel) {
     // Vercel Blob objects are public, so encrypt addresses before persisting them.
     const iv = randomBytes(12);
@@ -449,6 +466,7 @@ function requireAdmin(req, res, next) {
 }
 
 function requirePersistentStorage(req, res, next) {
+  if (useMySql) return next();
   if (isVercel && !blobDataConfigured) {
     return res.status(503).json({ message: 'Persistent storage is not connected. Connect a public Vercel Blob store and its BLOB_READ_WRITE_TOKEN, then redeploy.' });
   }
@@ -475,7 +493,8 @@ app.get('/api/health', (req, res) => {
 
 app.get('/api/storage/status', (req, res) => {
   res.json({
-    persistentCatalog: !isVercel || blobDataConfigured,
+    persistentCatalog: useMySql || !isVercel || blobDataConfigured,
+    database: useMySql,
     directUploads: isVercel && hasBlobWriteToken,
     remoteUploadsRequired: isVercel,
   });
@@ -611,9 +630,13 @@ app.get('/api/auth/session', requireAdmin, (req, res) => {
   res.json({ user: { email: req.user.email, role: req.user.role } });
 });
 
-app.get('/api/products', (req, res) => {
-  // Legacy short descriptions remain stored but are never exposed; only a fullDescription may be shown.
-  res.json(products.map(({ description, ...product }) => ({ ...product, sizes: Array.isArray(product.sizes) ? product.sizes : [], fullDescription: product.fullDescription || '' })));
+app.get('/api/products', async (req, res) => {
+  try {
+    const data = await readData();
+    res.json(data.products.map(({ description, ...product }) => ({ ...product, sizes: Array.isArray(product.sizes) ? product.sizes : [], fullDescription: product.fullDescription || '' })));
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load products.' });
+  }
 });
 
 function parseSizes(value, fallback = []) {
@@ -635,7 +658,7 @@ app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobCli
   const stock = parseStock(stockInput);
   const sizes = parseSizes(req.body.sizes);
   const uploadedPhotos = req.files || [];
-  const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && /^https:\/\//i.test(url)) : [];
+  const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && (/^https:\/\//i.test(url) || /^\/uploads\/(?:products|league)\/[A-Za-z0-9._-]+$/.test(url))) : [];
 
   if (!name || !price) {
     discardUploadedFiles(uploadedPhotos);
@@ -685,7 +708,7 @@ app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlob
   const { name, price, stock: stockInput, tag } = req.body;
   const stock = stockInput === undefined ? undefined : parseStock(stockInput);
   const uploadedPhotos = req.files || [];
-  const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && /^https:\/\//i.test(url)) : [];
+  const photoUrls = Array.isArray(req.body.photoUrls) ? req.body.photoUrls.filter(url => typeof url === 'string' && (/^https:\/\//i.test(url) || /^\/uploads\/(?:products|league)\/[A-Za-z0-9._-]+$/.test(url))) : [];
 
   if (stockInput !== undefined && stock === null) {
     discardUploadedFiles(uploadedPhotos);
@@ -725,24 +748,33 @@ app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlob
 });
 
 app.delete('/api/products/:id', requireAdmin, requirePersistentStorage, (req, res) => {
-  const idx = products.findIndex((p) => p.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ message: 'Product not found.' });
+  return commitData(res, () => {
+    const idx = products.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) return { error: { status: 404, message: 'Product not found.' } };
 
-  const [removed] = products.splice(idx, 1);
-  new Set([removed.photoUrl, ...(Array.isArray(removed.photos) ? removed.photos : [])].filter(Boolean)).forEach(safeUnlink);
-  return commitData(res, { success: true });
+    const [removed] = products.splice(idx, 1);
+    new Set([removed.photoUrl, ...(Array.isArray(removed.photos) ? removed.photos : [])].filter(Boolean)).forEach(safeUnlink);
+    return { status: 200, body: { success: true } };
+  });
 });
 
 app.delete('/api/products', requireAdmin, requirePersistentStorage, (req, res) => {
-  for (const product of products) {
-    new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean)).forEach(safeUnlink);
-  }
-  products = [];
-  return commitData(res, { success: true, deleted: true });
+  return commitData(res, () => {
+    for (const product of products) {
+      new Set([product.photoUrl, ...(Array.isArray(product.photos) ? product.photos : [])].filter(Boolean)).forEach(safeUnlink);
+    }
+    products = [];
+    return { status: 200, body: { success: true, deleted: true } };
+  });
 });
 
-app.get('/api/last-league', (req, res) => {
-  res.json(lastLeague);
+app.get('/api/last-league', async (req, res) => {
+  try {
+    const data = await readData();
+    res.json(data.league);
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load broadcasts.' });
+  }
 });
 
 const uploadLeague = multer({
@@ -791,49 +823,55 @@ app.post('/api/last-league', requireAdmin, requirePersistentStorage, requireBlob
     },
   };
 
-  lastLeague.unshift(item);
-  return commitData(res, item, 201);
+  return commitData(res, () => {
+    lastLeague.unshift(item);
+    return { status: 201, body: item };
+  });
 });
 
 app.put('/api/last-league/:id', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
-  const item = lastLeague.find((l) => l.id === req.params.id);
-  if (!item) return res.status(404).json({ message: 'Broadcast not found.' });
+  return commitData(res, () => {
+    const item = lastLeague.find((l) => l.id === req.params.id);
+    if (!item) return { error: { status: 404, message: 'Broadcast not found.' } };
 
-  const { episodeTitle, description, name, productDescription, price, tag } = req.body;
-  const videoFile = req.files?.video?.[0];
-  const photoFile = req.files?.productPhoto?.[0];
-  const videoUrl = typeof req.body.videoUrl === 'string' && /^https:\/\//i.test(req.body.videoUrl) ? req.body.videoUrl : '';
-  const productPhotoUrl = typeof req.body.productPhotoUrl === 'string' && /^https:\/\//i.test(req.body.productPhotoUrl) ? req.body.productPhotoUrl : '';
+    const { episodeTitle, description, name, productDescription, price, tag } = req.body;
+    const videoFile = req.files?.video?.[0];
+    const photoFile = req.files?.productPhoto?.[0];
+    const videoUrl = typeof req.body.videoUrl === 'string' && /^https:\/\//i.test(req.body.videoUrl) ? req.body.videoUrl : '';
+    const productPhotoUrl = typeof req.body.productPhotoUrl === 'string' && /^https:\/\//i.test(req.body.productPhotoUrl) ? req.body.productPhotoUrl : '';
 
-  if (videoUrl || videoFile) {
-    if (item.videoUrl) safeUnlink(item.videoUrl);
-    item.videoUrl = videoUrl || `/uploads/league/${videoFile.filename}`;
-  }
-  if (productPhotoUrl || photoFile) {
+    if (videoUrl || videoFile) {
+      if (item.videoUrl) safeUnlink(item.videoUrl);
+      item.videoUrl = videoUrl || `/uploads/league/${videoFile.filename}`;
+    }
+    if (productPhotoUrl || photoFile) {
+      item.product = item.product || {};
+      if (item.product.photoUrl) safeUnlink(item.product.photoUrl);
+      item.product.photoUrl = productPhotoUrl || `/uploads/products/${photoFile.filename}`;
+    }
+    if (episodeTitle) item.episodeTitle = episodeTitle;
+    if (description !== undefined) item.description = description || '';
+
     item.product = item.product || {};
-    if (item.product.photoUrl) safeUnlink(item.product.photoUrl);
-    item.product.photoUrl = productPhotoUrl || `/uploads/products/${photoFile.filename}`;
-  }
-  if (episodeTitle) item.episodeTitle = episodeTitle;
-  if (description !== undefined) item.description = description || '';
+    if (name !== undefined) item.product.name = name || '';
+    if (productDescription !== undefined) item.product.description = productDescription || '';
+    if (price !== undefined) item.product.price = Number(price) || 0;
+    if (tag) item.product.tag = tag;
 
-  item.product = item.product || {};
-  if (name !== undefined) item.product.name = name || '';
-  if (productDescription !== undefined) item.product.description = productDescription || '';
-  if (price !== undefined) item.product.price = Number(price) || 0;
-  if (tag) item.product.tag = tag;
-
-  return commitData(res, item);
+    return { status: 200, body: item };
+  });
 });
 
 app.delete('/api/last-league/:id', requireAdmin, requirePersistentStorage, (req, res) => {
-  const idx = lastLeague.findIndex((l) => l.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ message: 'Broadcast not found.' });
+  return commitData(res, () => {
+    const idx = lastLeague.findIndex((l) => l.id === req.params.id);
+    if (idx === -1) return { error: { status: 404, message: 'Broadcast not found.' } };
 
-  const [removed] = lastLeague.splice(idx, 1);
-  if (removed.videoUrl) safeUnlink(removed.videoUrl);
-  if (removed.product?.photoUrl) safeUnlink(removed.product.photoUrl);
-  return commitData(res, { success: true });
+    const [removed] = lastLeague.splice(idx, 1);
+    if (removed.videoUrl) safeUnlink(removed.videoUrl);
+    if (removed.product?.photoUrl) safeUnlink(removed.product.photoUrl);
+    return { status: 200, body: { success: true } };
+  });
 });
 
 function findCartItem(id) {
@@ -844,6 +882,7 @@ function findCartItem(id) {
 }
 
 app.post('/api/checkout/session', async (req, res) => {
+  return withDataWriteLock(async () => {
   const {
     customerName = '',
     email = '',
@@ -882,6 +921,8 @@ app.post('/api/checkout/session', async (req, res) => {
     return res.status(400).json({ message: 'Your cart is empty.' });
   }
 
+  await readData();
+  const before = { products: [...products], league: [...lastLeague], orders: [...orders] };
   const lineItems = [];
   const requestedStock = new Map();
   for (const line of items) {
@@ -930,29 +971,42 @@ app.post('/api/checkout/session', async (req, res) => {
 
   orders.unshift(order);
   try {
-    await writeData();
+    await writeData(before);
     const notificationWarning = await notifyOrderContacts(order);
     return res.status(201).json({ url: `/checkout/success?order=${order.id}`, order, notificationWarning });
   } catch (error) {
-    await readData();
     console.error('Could not save order:', error.message);
     return res.status(500).json({ message: 'Your order could not be saved. Please try again.' });
   }
+  });
 });
 
-app.get('/api/orders', requireAdmin, (req, res) => {
-  res.json(orders);
+app.get('/api/orders', requireAdmin, async (req, res) => {
+  try {
+    const data = await readData();
+    res.json(data.orders);
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load orders.' });
+  }
 });
 
 app.delete('/api/orders/:id', requireAdmin, (req, res) => {
-  const idx = orders.findIndex((o) => o.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ message: 'Order not found.' });
-  orders.splice(idx, 1);
-  return commitData(res, { success: true });
+  return commitData(res, () => {
+    const idx = orders.findIndex((o) => o.id === req.params.id);
+    if (idx === -1) return { error: { status: 404, message: 'Order not found.' } };
+    orders.splice(idx, 1);
+    return { status: 200, body: { success: true } };
+  });
 });
 
-app.get('/checkout/success', (req, res) => {
-  const order = orders.find((o) => o.id === req.query.order);
+app.get('/checkout/success', async (req, res) => {
+  let order;
+  try {
+    const data = await readData();
+    order = data.orders.find((o) => o.id === req.query.order);
+  } catch (error) {
+    return res.status(500).send('Could not load order.');
+  }
   if (!order) return res.status(404).send('Order not found.');
 
   res.type('html').send(`<!doctype html>

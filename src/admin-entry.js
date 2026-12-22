@@ -408,6 +408,7 @@ function renderStoreTab(body) {
         msg(data.duplicate ? 'Product already exists (no duplicate created).' : 'Product published!', data.duplicate ? 'err' : 'ok');
       }
       renderTab();
+      if (!editing) document.querySelector('.section-label')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       msg(err.message);
     } finally {
