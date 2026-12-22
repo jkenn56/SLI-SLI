@@ -8,6 +8,7 @@ import lightBackgroundUrl from './assets/sli-logo3d-light.mp4';
 
 const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const API_ORIGIN = /^https?:\/\//i.test(API) ? API.replace(/\/api$/, '') : '';
+const CATALOG_CHANNEL = 'sli-benshii-catalog';
 const mediaUrl = path => /^https?:\/\//i.test(String(path || '')) ? path : `${API_ORIGIN}${path || ''}`;
 const fmt = (n) => `RWF ${Number(n || 0).toLocaleString()}`;
 const calculateCartSubtotal = items => items.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
@@ -422,17 +423,39 @@ function LeaguePage({ onAdd, onBuy, offline }) {
   const [feedStatus, setFeedStatus] = useState('loading');
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12000);
-    fetch(`${API}/last-league`, { signal: controller.signal })
-      .then(response => {
-        if (!response.ok) throw new Error('Broadcast feed is unavailable.');
-        return response.json();
-      })
-      .then(data => { setItems(Array.isArray(data) ? data : []); setFeedStatus('ready'); })
-      .catch(() => setFeedStatus('error'))
-      .finally(() => window.clearTimeout(timeout));
-    return () => { window.clearTimeout(timeout); controller.abort(); };
+    let active = true;
+    const controllers = new Set();
+    const load = () => {
+      const controller = new AbortController();
+      controllers.add(controller);
+      const timeout = window.setTimeout(() => controller.abort(), 12000);
+      fetch(`${API}/last-league`, { signal: controller.signal, cache: 'no-store' })
+        .then(response => {
+          if (!response.ok) throw new Error('Broadcast feed is unavailable.');
+          return response.json();
+        })
+        .then(data => { if (active) { setItems(Array.isArray(data) ? data : []); setFeedStatus('ready'); } })
+        .catch(() => { if (active) setFeedStatus('error'); })
+        .finally(() => { window.clearTimeout(timeout); controllers.delete(controller); });
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    const onVisibility = () => { if (!document.hidden) load(); };
+    window.addEventListener('focus', load);
+    document.addEventListener('visibilitychange', onVisibility);
+    let channel;
+    try {
+      channel = new BroadcastChannel(CATALOG_CHANNEL);
+      channel.onmessage = load;
+    } catch (_) {}
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', load);
+      document.removeEventListener('visibilitychange', onVisibility);
+      controllers.forEach(controller => controller.abort());
+      if (channel) channel.close();
+    };
   }, []);
 
   if (offline) {
@@ -717,16 +740,50 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetch(`${API}/products`).then(r => r.ok ? r.json() : []).then(data => setProducts(Array.isArray(data) ? data : [])).catch(() => {}).finally(() => setProductsLoaded(true));
+    let active = true;
+    const refreshProducts = async () => {
+      try {
+        const response = await fetch(`${API}/products`, { cache: 'no-store' });
+        if (response.ok && active) {
+          const data = await response.json();
+          if (Array.isArray(data)) setProducts(data);
+        }
+      } catch (_) {}
+      finally { if (active) setProductsLoaded(true); }
+    };
+    const refreshSettings = async () => {
+      try {
+        const response = await fetch(`${API}/settings`, { cache: 'no-store' });
+        if (response.ok && active) {
+          const data = await response.json();
+          if (data) setSettings(data);
+        }
+      } catch (_) {}
+      finally { if (active) setSettingsLoaded(true); }
+    };
+    const refreshAll = () => { refreshProducts(); refreshSettings(); };
+    refreshAll();
+    const timer = window.setInterval(refreshAll, 4000);
+    const onVisibility = () => { if (!document.hidden) refreshAll(); };
+    window.addEventListener('focus', refreshAll);
+    document.addEventListener('visibilitychange', onVisibility);
+    let channel;
+    try {
+      channel = new BroadcastChannel(CATALOG_CHANNEL);
+      channel.onmessage = refreshAll;
+    } catch (_) {}
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshAll);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (channel) channel.close();
+    };
   }, []);
 
   useEffect(() => {
     try { window.localStorage.setItem('sli-benshi-cart', JSON.stringify(cart)); } catch {}
   }, [cart]);
-
-  useEffect(() => {
-    fetch(`${API}/settings`).then(r => r.ok ? r.json() : null).then(s => { if (s) setSettings(s); }).catch(() => {}).finally(() => setSettingsLoaded(true));
-  }, []);
 
   useEffect(() => {
     if (!menuOpen) return undefined;

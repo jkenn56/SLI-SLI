@@ -15,6 +15,10 @@ const uploadToBlob = (file, folder, onProgress = () => {}) => {
 };
 const root = document.getElementById('admin-root');
 const KEY = 'sliAdminToken';
+const CATALOG_CHANNEL = 'sli-benshii-catalog';
+const broadcastCatalogChange = () => {
+  try { new BroadcastChannel(CATALOG_CHANNEL).postMessage('refresh'); } catch (_) {}
+};
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const localDateTimeParts = (value) => {
@@ -192,6 +196,7 @@ async function renderDashboard() {
 
   await loadOrders(false);
   startOrderPolling();
+  startCatalogSync();
   renderTab();
 }
 
@@ -217,6 +222,7 @@ async function deleteItem(type, id) {
     if (state.editing && state.editing.id === id) state.editing = null;
     msg('Item deleted.', 'ok');
     renderTab();
+    broadcastCatalogChange();
   } catch (err) {
     msg(err.message);
   }
@@ -254,6 +260,7 @@ async function setProductSoldOut(product, soldOut) {
     state.products = state.products.map(item => item.id === product.id ? data : item);
     msg(soldOut ? 'Product marked sold out.' : 'Product marked available.', 'ok');
     renderTab();
+    broadcastCatalogChange();
   } catch (error) {
     msg(error.message);
   }
@@ -280,7 +287,7 @@ function renderStoreTab(body) {
         <span data-msg aria-live="polite"></span>
       </form>
     </div>
-    <p class="section-label">PUBLISHED PRODUCTS (${state.products.length})${state.products.length ? ' <button class="row-btn delete-all-products" type="button" data-delete-all-products>DELETE ALL PRODUCTS</button>' : ''}</p>
+    <p class="section-label">PUBLISHED PRODUCTS (${state.products.length}) <button class="row-btn" type="button" data-sync-store>SAVE CHANGES TO STORE</button>${state.products.length ? ' <button class="row-btn delete-all-products" type="button" data-delete-all-products>DELETE ALL PRODUCTS</button>' : ''}</p>
     ${state.products.length ? `
       <div class="product-list" data-list="product">
         ${state.products.map(p => {
@@ -337,6 +344,23 @@ function renderStoreTab(body) {
       if (product) return setProductSoldOut(product, stockBtn.dataset.soldOut === 'true');
     }
   });
+  body.querySelector('[data-sync-store]')?.addEventListener('click', async () => {
+    try {
+      const [sr, lr, setr] = await Promise.all([
+        fetch(`${API}/products`, { cache: 'no-store' }),
+        fetch(`${API}/last-league`, { cache: 'no-store' }),
+        fetch(`${API}/settings`, { cache: 'no-store' }),
+      ]);
+      if (sr.ok) state.products = await sr.json();
+      if (lr.ok) state.league = await lr.json();
+      if (setr.ok) state.settings = await setr.json();
+      renderTab();
+      broadcastCatalogChange();
+      msg('Changes saved and synced to the store.', 'ok');
+    } catch (error) {
+      msg('Could not sync changes: ' + error.message);
+    }
+  });
   body.querySelector('[data-delete-all-products]')?.addEventListener('click', async () => {
     if (!confirm('Delete every published product? This cannot be undone.')) return;
     try {
@@ -350,6 +374,7 @@ function renderStoreTab(body) {
       state.editing = null;
       msg('All products deleted.', 'ok');
       renderTab();
+      broadcastCatalogChange();
     } catch (error) {
       msg(error.message);
     }
@@ -408,6 +433,7 @@ function renderStoreTab(body) {
         msg(data.duplicate ? 'Product already exists (no duplicate created).' : 'Product published!', data.duplicate ? 'err' : 'ok');
       }
       renderTab();
+      broadcastCatalogChange();
       if (!editing) document.querySelector('.section-label')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       msg(err.message);
@@ -522,6 +548,7 @@ function renderLeagueTab(body) {
         msg('Broadcast published!', 'ok');
       }
       renderTab();
+      broadcastCatalogChange();
     } catch (err) {
       msg(err.message);
     } finally {
@@ -590,6 +617,48 @@ function startOrderPolling() {
       console.error('Could not refresh customer orders:', error.message);
     }
   }, 15000);
+}
+
+function startCatalogSync() {
+  const refresh = async () => {
+    if (state.editing) return;
+    try {
+      const [sr, lr, setr] = await Promise.all([
+        fetch(`${API}/products`, { cache: 'no-store' }),
+        fetch(`${API}/last-league`, { cache: 'no-store' }),
+        fetch(`${API}/settings`, { cache: 'no-store' }),
+      ]);
+      let changed = false;
+      if (sr.ok) {
+        const products = await sr.json();
+        if (Array.isArray(products) && JSON.stringify(products) !== JSON.stringify(state.products)) {
+          state.products = products;
+          changed = true;
+        }
+      }
+      if (lr.ok) {
+        const league = await lr.json();
+        if (Array.isArray(league) && JSON.stringify(league) !== JSON.stringify(state.league)) {
+          state.league = league;
+          changed = true;
+        }
+      }
+      if (setr.ok) {
+        const settings = await setr.json();
+        if (settings && JSON.stringify(settings) !== JSON.stringify(state.settings)) {
+          state.settings = settings;
+          changed = true;
+        }
+      }
+      if (changed && (state.tab === 'store' || state.tab === 'league' || state.tab === 'settings')) renderTab();
+    } catch (_) {}
+  };
+  window.setInterval(refresh, 5000);
+  window.addEventListener('focus', refresh);
+  try {
+    const channel = new BroadcastChannel(CATALOG_CHANNEL);
+    channel.onmessage = refresh;
+  } catch (_) {}
 }
 
 async function enableOrderNotifications() {
@@ -735,6 +804,7 @@ function renderSettingsTab(body) {
       if (!res.ok) throw new Error(data.message || 'Could not save.');
       state.settings = data;
       msg(data.notificationWarning || 'Settings saved!', data.notificationWarning ? 'err' : 'ok');
+      broadcastCatalogChange();
     } catch (err) {
       if (/token|auth|expired/i.test(err.message)) { localStorage.removeItem(KEY); state.token = null; renderLogin(); return; }
       msg(err.message);
