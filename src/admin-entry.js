@@ -44,7 +44,11 @@ const state = {
   orders: [],
   ordersLoaded: false,
   orderNotificationPermission: 'Notification' in window ? Notification.permission : 'unsupported',
+  mutations: 0,
 };
+let deleteInFlight = false;
+const beginMutation = () => { state.mutations += 1; };
+const endMutation = () => { state.mutations = Math.max(0, state.mutations - 1); };
 
 function msg(text, type = 'err') {
   document.querySelectorAll('[data-msg]').forEach(el => { el.textContent = text; el.className = type; });
@@ -211,8 +215,11 @@ function renderTab() {
 
 /* ── ORDERS TAB ── */
 async function deleteItem(type, id) {
+  if (deleteInFlight) return;
   if (!confirm('Delete this item permanently? This cannot be undone.')) return;
-  const url = type === 'product' ? `${API}/products/${id}` : `${API}/last-league/${id}`;
+  deleteInFlight = true;
+  beginMutation();
+  const url = type === 'product' ? `${API}/products/${encodeURIComponent(id)}` : `${API}/last-league/${encodeURIComponent(id)}`;
   try {
     const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${state.token}` } });
     const data = await res.json();
@@ -225,6 +232,9 @@ async function deleteItem(type, id) {
     broadcastCatalogChange();
   } catch (err) {
     msg(err.message);
+  } finally {
+    endMutation();
+    deleteInFlight = false;
   }
 }
 
@@ -249,6 +259,7 @@ async function setProductSoldOut(product, soldOut) {
       return;
     }
   }
+  beginMutation();
   try {
     const response = await fetch(`${API}/products/${encodeURIComponent(product.id)}`, {
       method: 'PUT',
@@ -263,6 +274,8 @@ async function setProductSoldOut(product, soldOut) {
     broadcastCatalogChange();
   } catch (error) {
     msg(error.message);
+  } finally {
+    endMutation();
   }
 }
 
@@ -345,6 +358,7 @@ function renderStoreTab(body) {
     }
   });
   body.querySelector('[data-sync-store]')?.addEventListener('click', async () => {
+    beginMutation();
     try {
       const [sr, lr, setr] = await Promise.all([
         fetch(`${API}/products`, { cache: 'no-store' }),
@@ -359,10 +373,15 @@ function renderStoreTab(body) {
       msg('Changes saved and synced to the store.', 'ok');
     } catch (error) {
       msg('Could not sync changes: ' + error.message);
+    } finally {
+      endMutation();
     }
   });
   body.querySelector('[data-delete-all-products]')?.addEventListener('click', async () => {
+    if (deleteInFlight) return;
     if (!confirm('Delete every published product? This cannot be undone.')) return;
+    deleteInFlight = true;
+    beginMutation();
     try {
       const response = await fetch(`${API}/products`, {
         method: 'DELETE',
@@ -377,6 +396,9 @@ function renderStoreTab(body) {
       broadcastCatalogChange();
     } catch (error) {
       msg(error.message);
+    } finally {
+      endMutation();
+      deleteInFlight = false;
     }
   });
 
@@ -391,6 +413,7 @@ function renderStoreTab(body) {
       return;
     }
     msg(editing ? 'Saving...' : 'Uploading...', 'ok');
+    beginMutation();
     try {
       const form = e.currentTarget;
       const directUpload = state.storage.directUploads;
@@ -398,12 +421,11 @@ function renderStoreTab(body) {
       let headers = { Authorization: `Bearer ${state.token}` };
       if (directUpload) {
         const files = Array.from(selectedPhotos);
-        const photoUrls = [];
-        for (let index = 0; index < files.length; index += 1) {
-          const optimized = await optimizeProductPhoto(files[index]);
+        const photoUrls = await Promise.all(files.map(async (file, index) => {
+          const optimized = await optimizeProductPhoto(file);
           const blob = await uploadToBlob(optimized, 'products', percentage => msg(`Uploading photo ${index + 1} of ${files.length}: ${percentage}%`, 'ok'));
-          photoUrls.push(blob.url);
-        }
+          return blob.url;
+        }));
         body = JSON.stringify({
           name: form.elements.name.value.trim(),
           price: form.elements.price.value,
@@ -438,6 +460,7 @@ function renderStoreTab(body) {
     } catch (err) {
       msg(err.message);
     } finally {
+      endMutation();
       btn.disabled = false;
     }
   });
@@ -503,6 +526,7 @@ function renderLeagueTab(body) {
     const btn = e.currentTarget.querySelector('button');
     btn.disabled = true;
     msg(editing ? 'Saving...' : 'Uploading...', 'ok');
+    beginMutation();
     try {
       const form = e.currentTarget;
       let body = new FormData(form);
@@ -552,6 +576,7 @@ function renderLeagueTab(body) {
     } catch (err) {
       msg(err.message);
     } finally {
+      endMutation();
       btn.disabled = false;
     }
   });
@@ -621,7 +646,7 @@ function startOrderPolling() {
 
 function startCatalogSync() {
   const refresh = async () => {
-    if (state.editing) return;
+    if (state.editing || state.mutations > 0) return;
     try {
       const [sr, lr, setr] = await Promise.all([
         fetch(`${API}/products`, { cache: 'no-store' }),
@@ -794,6 +819,7 @@ function renderSettingsTab(body) {
     } else {
       settings.reopeningAt = '';
     }
+    beginMutation();
     try {
       const res = await fetch(`${API}/settings`, {
         method: 'PUT',
@@ -809,6 +835,7 @@ function renderSettingsTab(body) {
       if (/token|auth|expired/i.test(err.message)) { localStorage.removeItem(KEY); state.token = null; renderLogin(); return; }
       msg(err.message);
     } finally {
+      endMutation();
       btn.disabled = false;
     }
   });

@@ -68,19 +68,24 @@ async function readData() {
       raw = await readCatalog();
       loadedOrders = raw.orders;
     } else if (isVercel && blobDataConfigured) {
-      const stored = await getBlob(catalogBlobPath, { access: 'public', useCache: false });
+      const [storedResult, storedOrdersResult] = await Promise.allSettled([
+        getBlob(catalogBlobPath, { access: 'public', useCache: false }),
+        getBlob(ordersBlobPath, { access: 'public', useCache: false }),
+      ]);
+      if (storedResult.status === 'rejected') throw storedResult.reason;
+      const stored = storedResult.value;
       raw = stored?.stream
         ? await new Response(stored.stream).json()
         : fs.existsSync(path.join(__dirname, 'data.json'))
           ? JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'))
           : seedData;
-      try {
-        const storedOrders = await getBlob(ordersBlobPath, { access: 'public', useCache: false });
-        const result = storedOrders?.stream ? await new Response(storedOrders.stream).json() : [];
+      if (storedOrdersResult.status === 'fulfilled') {
+        const result = storedOrdersResult.value?.stream ? await new Response(storedOrdersResult.value.stream).json() : [];
         loadedOrders = Array.isArray(result) ? result : [];
-      } catch (error) {
-        if (error.status !== 404 && error.statusCode !== 404 && error.code !== 'blob_not_found') {
-          console.error('Could not load saved orders:', error.message);
+      } else {
+        const error = storedOrdersResult.reason;
+        if (error?.status !== 404 && error?.statusCode !== 404 && error?.code !== 'blob_not_found') {
+          console.error('Could not load saved orders:', error?.message);
         }
         loadedOrders = Array.isArray(raw.orders) ? raw.orders : [];
       }
@@ -119,13 +124,15 @@ async function writeData(before) {
       contentType: 'application/json',
       cacheControlMaxAge: 0,
     });
-    await putBlob(ordersBlobPath, JSON.stringify(orders), {
-      access: 'public',
-      allowOverwrite: true,
-      addRandomSuffix: false,
-      contentType: 'application/json',
-      cacheControlMaxAge: 0,
-    });
+    if (JSON.stringify(orders) !== JSON.stringify(before?.orders)) {
+      await putBlob(ordersBlobPath, JSON.stringify(orders), {
+        access: 'public',
+        allowOverwrite: true,
+        addRandomSuffix: false,
+        contentType: 'application/json',
+        cacheControlMaxAge: 0,
+      });
+    }
     return;
   }
   fs.writeFileSync(dataPath, JSON.stringify({ products, league: lastLeague, orders }, null, 2));
