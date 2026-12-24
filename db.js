@@ -21,6 +21,7 @@ export function getPool() {
           user: DB_USER,
           password: DB_PASSWORD,
           database: DB_NAME,
+          ssl: { minVersion: 'TLSv1.2' },
           waitForConnections: true,
           connectionLimit: 10,
           decimalNumbers: true,
