@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 import { get as getBlob, put as putBlob } from '@vercel/blob';
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { handleUpload } from '@vercel/blob/client';
 import seedData from './data-seed.js';
 import {
@@ -30,6 +30,10 @@ const runtimeDir = process.env.DATA_DIR || (process.env.VERCEL ? '/tmp/sli-bensh
 const isVercel = Boolean(process.env.VERCEL);
 const hasBlobWriteToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 const blobDataConfigured = hasBlobWriteToken || Boolean(process.env.BLOB_STORE_ID && process.env.VERCEL_OIDC_TOKEN);
+const IMAGEKIT_PRIVATE_KEY = process.env.IMAGEKIT_PRIVATE_KEY || '';
+const IMAGEKIT_PUBLIC_KEY = process.env.IMAGEKIT_PUBLIC_KEY || '';
+const IMAGEKIT_URL_ENDPOINT = (process.env.IMAGEKIT_URL_ENDPOINT || '').replace(/\/$/, '');
+const imagekitConfigured = Boolean(IMAGEKIT_PRIVATE_KEY && IMAGEKIT_PUBLIC_KEY && IMAGEKIT_URL_ENDPOINT);
 const useMySql = dbConfigured;
 const catalogBlobPath = 'sli-benshii/catalog.json';
 const settingsBlobPath = 'sli-benshii/settings.json';
@@ -480,9 +484,9 @@ function requirePersistentStorage(req, res, next) {
   return next();
 }
 
-function requireBlobClientUploads(req, res, next) {
-  if (isVercel && !hasBlobWriteToken) {
-    return res.status(503).json({ message: 'Large uploads require BLOB_READ_WRITE_TOKEN. Connect the Vercel Blob store with its read-write token and redeploy.' });
+function requireRemoteUploads(req, res, next) {
+  if (isVercel && !imagekitConfigured && !hasBlobWriteToken) {
+    return res.status(503).json({ message: 'Image storage is not connected. Configure IMAGEKIT_PUBLIC_KEY, IMAGEKIT_URL_ENDPOINT, and IMAGEKIT_PRIVATE_KEY, then redeploy.' });
   }
   return next();
 }
@@ -502,9 +506,23 @@ app.get('/api/storage/status', (req, res) => {
   res.json({
     persistentCatalog: useMySql || !isVercel || blobDataConfigured,
     database: useMySql,
-    directUploads: isVercel && hasBlobWriteToken,
+    uploadProvider: imagekitConfigured ? 'imagekit' : (hasBlobWriteToken ? 'blob' : 'local'),
+    imagekitConfigured,
+    imagekitPublicKey: IMAGEKIT_PUBLIC_KEY,
+    imagekitUrlEndpoint: IMAGEKIT_URL_ENDPOINT,
+    directUploads: imagekitConfigured || (isVercel && hasBlobWriteToken),
     remoteUploadsRequired: isVercel,
   });
+});
+
+app.get('/api/imagekit-auth', requireAdmin, (req, res) => {
+  if (!imagekitConfigured) {
+    return res.status(503).json({ message: 'ImageKit is not configured. Set IMAGEKIT_PUBLIC_KEY, IMAGEKIT_URL_ENDPOINT, and IMAGEKIT_PRIVATE_KEY, then redeploy.' });
+  }
+  const token = randomUUID();
+  const expire = Math.floor(Date.now() / 1000) + 1800;
+  const signature = createHmac('sha1', IMAGEKIT_PRIVATE_KEY).update(token + expire).digest('hex');
+  return res.json({ token, expire, signature, publicKey: IMAGEKIT_PUBLIC_KEY, urlEndpoint: IMAGEKIT_URL_ENDPOINT });
 });
 
 app.post('/api/blob-upload', async (req, res) => {
@@ -660,7 +678,7 @@ function parseStock(value) {
   return Number.isSafeInteger(stock) && stock >= 0 ? stock : null;
 }
 
-app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadProduct.array('photos', 4), (req, res) => {
+app.post('/api/products', requireAdmin, requirePersistentStorage, requireRemoteUploads, uploadProduct.array('photos', 4), (req, res) => {
   const { name, price, stock: stockInput, tag } = req.body;
   const stock = parseStock(stockInput);
   const sizes = parseSizes(req.body.sizes);
@@ -711,7 +729,7 @@ app.post('/api/products', requireAdmin, requirePersistentStorage, requireBlobCli
   });
 });
 
-app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadProduct.array('photos', 4), (req, res) => {
+app.put('/api/products/:id', requireAdmin, requirePersistentStorage, requireRemoteUploads, uploadProduct.array('photos', 4), (req, res) => {
   const { name, price, stock: stockInput, tag } = req.body;
   const stock = stockInput === undefined ? undefined : parseStock(stockInput);
   const uploadedPhotos = req.files || [];
@@ -802,7 +820,7 @@ const uploadLeague = multer({
   limits: { fileSize: 500 * 1024 * 1024 },
 });
 
-app.post('/api/last-league', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
+app.post('/api/last-league', requireAdmin, requirePersistentStorage, requireRemoteUploads, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
   const { episodeTitle, description, name, productDescription, price, tag } = req.body;
 
   if (!episodeTitle) {
@@ -836,7 +854,7 @@ app.post('/api/last-league', requireAdmin, requirePersistentStorage, requireBlob
   });
 });
 
-app.put('/api/last-league/:id', requireAdmin, requirePersistentStorage, requireBlobClientUploads, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
+app.put('/api/last-league/:id', requireAdmin, requirePersistentStorage, requireRemoteUploads, uploadLeague.fields([{ name: 'video', maxCount: 1 }, { name: 'productPhoto', maxCount: 1 }]), (req, res) => {
   return commitData(res, () => {
     const item = lastLeague.find((l) => l.id === req.params.id);
     if (!item) return { error: { status: 404, message: 'Broadcast not found.' } };

@@ -10,7 +10,7 @@ When the admin takes the whole site offline, the rotating SLI video appears abov
 
 ## Run locally
 
-Copy `.env.example` to `.env.local` and set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a long random `JWT_SECRET`. Import `database.sql` into MySQL/MariaDB (it creates the `sli_benshii` database, tables, and seed products), then set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` (or `DATABASE_URL`) to match. Configure the `SMTP_*` values if you want to send order and reopening emails. Then run the frontend and API in separate terminals:
+Copy `.env.example` to `.env.local` and set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a long random `JWT_SECRET`. Import `database.sql` into your database (it creates the `sli_benshii` database, tables, and seed products), then set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` (or `DATABASE_URL`) to match. TLS is enabled by default for TiDB Cloud; set `DB_SSL=false` for local MySQL/XAMPP. Set `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_URL_ENDPOINT`, and `IMAGEKIT_PRIVATE_KEY` for media uploads. Configure the `SMTP_*` values if you want to send order and reopening emails. Then run the frontend and API in separate terminals:
 
 ```powershell
 npm install
@@ -30,8 +30,8 @@ Import the GitHub repository as a single project from its root and use the Expre
 Configure these environment variables for Production and Preview:
 
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and a long, unique `JWT_SECRET`.
-- Connect a MySQL or MariaDB database, import `database.sql`, and set `DATABASE_URL` (or `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`) for durable catalog, settings, orders, and subscriber storage.
-- Connect a Vercel Blob store and set `BLOB_READ_WRITE_TOKEN` for large image/video uploads on Vercel.
+- Connect a MySQL/MariaDB or TiDB Cloud database, import `database.sql`, and set `DATABASE_URL` (or `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`) for durable catalog, settings, orders, and subscriber storage. TiDB Cloud requires TLS (enabled by default).
+- Set `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_URL_ENDPOINT`, and `IMAGEKIT_PRIVATE_KEY` for image and video uploads. The private key stays server-side and signs short-lived upload tokens via `/api/imagekit-auth`.
 - `PUBLIC_SITE_URL` for links in reopening emails.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_FROM`, `SMTP_USER`, and `SMTP_PASS` for email delivery.
 

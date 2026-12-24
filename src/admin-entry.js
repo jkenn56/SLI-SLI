@@ -1,16 +1,25 @@
-import { upload } from '@vercel/blob/client';
+import { upload as uploadToImageKitApi } from '@imagekit/javascript';
 
 const API = `${window.location.origin}/api`;
 const MEDIA = window.location.origin;
 const mediaUrl = path => /^https?:\/\//i.test(String(path || '')) ? path : `${MEDIA}${path || ''}`;
-const uploadToBlob = (file, folder, onProgress = () => {}) => {
-  const filename = file.name.replace(/[^a-zA-Z0-9._-]+/g, '-');
-  return upload(`uploads/${folder}/${Date.now()}-${filename}`, file, {
-    access: 'public',
-    handleUploadUrl: `${API}/blob-upload`,
-    clientPayload: JSON.stringify({ token: state.token, folder }),
-    multipart: folder === 'league' && file.size > 4.5 * 1024 * 1024,
-    onUploadProgress: progress => onProgress(Math.round(progress.percentage)),
+const uploadToImageKit = async (file, folder, onProgress = () => {}) => {
+  const authResponse = await fetch(`${API}/imagekit-auth`, {
+    headers: { Authorization: `Bearer ${state.token}` },
+  });
+  const auth = await authResponse.json();
+  if (!authResponse.ok) throw new Error(auth.message || 'ImageKit upload authorization failed.');
+  const filename = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]+/g, '-')}`;
+  return uploadToImageKitApi({
+    file,
+    fileName: filename,
+    folder: `/sli-benshii/${folder}`,
+    publicKey: auth.publicKey,
+    token: auth.token,
+    expire: auth.expire,
+    signature: auth.signature,
+    useUniqueFileName: true,
+    onProgress: event => onProgress(event.total ? Math.round((event.loaded / event.total) * 100) : 0),
   });
 };
 const root = document.getElementById('admin-root');
@@ -38,7 +47,7 @@ const state = {
   dark: true,
   editing: null,
   settings: { siteOffline: false, storeOffline: false, leagueOffline: false, reopeningAt: '', emailNotificationsEnabled: false },
-  storage: { persistentCatalog: true, directUploads: false },
+  storage: { persistentCatalog: true, directUploads: false, imagekitConfigured: false },
   products: [],
   league: [],
   orders: [],
@@ -56,8 +65,8 @@ function msg(text, type = 'err') {
 
 function storageNotice() {
   if (!state.storage.remoteUploadsRequired) return '';
-  if (!state.storage.persistentCatalog || !state.storage.directUploads) {
-    return '<div class="storage-warning" role="status"><strong>VERCEL STORAGE NOT CONNECTED</strong><span>Connect a public Vercel Blob store to this project and enable its BLOB_READ_WRITE_TOKEN, then redeploy. Admin uploads cannot be saved reliably until then.</span></div>';
+  if (!state.storage.persistentCatalog || !state.storage.imagekitConfigured) {
+    return '<div class="storage-warning" role="status"><strong>IMAGE STORAGE NOT CONNECTED</strong><span>Set IMAGEKIT_PUBLIC_KEY, IMAGEKIT_URL_ENDPOINT, and IMAGEKIT_PRIVATE_KEY in Vercel, then redeploy. Admin uploads cannot be saved reliably until then.</span></div>';
   }
   return '';
 }
@@ -416,15 +425,15 @@ function renderStoreTab(body) {
     beginMutation();
     try {
       const form = e.currentTarget;
-      const directUpload = state.storage.directUploads;
+      const directUpload = state.storage.imagekitConfigured;
       let body = new FormData(form);
       let headers = { Authorization: `Bearer ${state.token}` };
       if (directUpload) {
         const files = Array.from(selectedPhotos);
         const photoUrls = await Promise.all(files.map(async (file, index) => {
           const optimized = await optimizeProductPhoto(file);
-          const blob = await uploadToBlob(optimized, 'products', percentage => msg(`Uploading photo ${index + 1} of ${files.length}: ${percentage}%`, 'ok'));
-          return blob.url;
+          const result = await uploadToImageKit(optimized, 'products', percentage => msg(`Uploading photo ${index + 1} of ${files.length}: ${percentage}%`, 'ok'));
+          return result.url;
         }));
         body = JSON.stringify({
           name: form.elements.name.value.trim(),
@@ -531,19 +540,19 @@ function renderLeagueTab(body) {
       const form = e.currentTarget;
       let body = new FormData(form);
       let headers = { Authorization: `Bearer ${state.token}` };
-      if (state.storage.directUploads) {
+      if (state.storage.imagekitConfigured) {
         const videoFile = form.elements.video.files[0];
         const photoFile = form.elements.productPhoto.files[0];
         let videoUrl = '';
         let productPhotoUrl = '';
         if (videoFile) {
-          const blob = await uploadToBlob(videoFile, 'league', percentage => msg(`Uploading episode video: ${percentage}%`, 'ok'));
-          videoUrl = blob.url;
+          const result = await uploadToImageKit(videoFile, 'league', percentage => msg(`Uploading episode video: ${percentage}%`, 'ok'));
+          videoUrl = result.url;
         }
         if (photoFile) {
           const optimized = await optimizeProductPhoto(photoFile);
-          const blob = await uploadToBlob(optimized, 'products', percentage => msg(`Uploading product photo: ${percentage}%`, 'ok'));
-          productPhotoUrl = blob.url;
+          const result = await uploadToImageKit(optimized, 'products', percentage => msg(`Uploading product photo: ${percentage}%`, 'ok'));
+          productPhotoUrl = result.url;
         }
         body = JSON.stringify({
           episodeTitle: form.elements.episodeTitle.value.trim(),

@@ -10,6 +10,7 @@
     "api": "node --env-file-if-exists=.env.local server.js"
   },
   "dependencies": {
+    "@imagekit/javascript": "^5.5.1",
     "@tailwindcss/vite": "latest",
     "@vercel/blob": "^2.9.0",
     "@vitejs/plugin-react": "latest",
